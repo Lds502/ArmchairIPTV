@@ -247,6 +247,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     // ---- recording
     class ActiveRec(val name: String, val started: Long = System.currentTimeMillis()) {
         lateinit var job: Job
+        /** The player whose stream is copied; null when the recording has a connection of its own. */
+        var player: androidx.media3.exoplayer.ExoPlayer? = null
         /** Null for a moment, while the folder is looked up. */
         @Volatile var file: java.io.File? = null
     }
@@ -291,6 +293,24 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             recFiles = l; recIdx = recIdx.coerceIn(0, (recFiles.size - 1).coerceAtLeast(0))
         }
     }
+    fun recordedFrom(p: androidx.media3.exoplayer.ExoPlayer) = recording.values.any { it.player === p }
+    /** The app is not on the screen. */
+    var away = false
+        private set
+    /** How often the app has come back to the screen. */
+    var backs by mutableIntStateOf(0)
+        private set
+    fun appLeft() {
+        away = true
+        playback?.appLeft()
+        for (p in previewPlayers + listOfNotNull(handoff?.second)) if (leaving(false, recordedFrom(p), false) == Leaving.MUTE) p.volume = 0f else p.stop()
+    }
+    fun appBack() {
+        if (!away) return
+        away = false; backs++
+        playback?.appBack()
+        if (playing == null) livePreview?.second?.volume = 1f
+    }
     private fun keepRecording() = RecordService.show(getApplication(), recording.values.map { it.name })
     fun toggleRecord(c: Channel) {
         recording[c.id]?.let { it.job.cancel(); return }
@@ -303,6 +323,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val pbk = onScreen?.takeIf { it.canTee() }
         val shift = onScreen?.shift()      // rewind is on: the player plays from the copy the app keeps, and the recording reads that
         val rec = ActiveRec(c.name)
+        rec.player = if (pbk != null || shift != null) onScreen?.player else null
         rec.job = viewModelScope.launch {
             try {
                 val f = withContext(Dispatchers.IO) { Recorder.newFile(Recorder.dir(this@AppModel), name) }
@@ -314,6 +335,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             finally {
                 withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { rec.file?.let { if (it.exists() && it.length() < 1024) it.delete() } }
                 recording.remove(c.id); keepRecording(); refreshRecs()
+                if (away) appLeft()
             }
         }
         recording[c.id] = rec; recNote = ""

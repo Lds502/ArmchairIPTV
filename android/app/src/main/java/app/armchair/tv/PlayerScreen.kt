@@ -390,7 +390,33 @@ class Playback(ctx: Context, private val m: AppModel, val channel: Channel) {
 
     private fun open(urls: List<String>) { cands = urls; ci = 0; Decoders.soft = channel.id in Decoders.channels; start() }
 
+    /** Stopped because the app is off the screen, and where to go on from (0 = live). */
+    private var parked = false
+    private var parkedAt = 0L
+    private fun park(at: Long) {
+        parked = true; parkedAt = at
+        player.stop()
+        if (!m.recordedFrom(player)) { ts?.stop(); ts = null }
+    }
+    /** The app has left the screen, or a recording ended while it was off it. */
+    fun appLeft() {
+        if (released || handed) return
+        when (leaving(channel.vod, m.recordedFrom(player), ts != null)) {
+            Leaving.PAUSE -> if (!paused) { m.saveProgress(channel, player.currentPosition, player.duration); player.pause(); paused = true }
+            Leaving.MUTE -> player.volume = 0f
+            Leaving.STOP -> park(when { parked -> parkedAt; origin != 0L -> wall(); paused && canRewind -> pausedAt; else -> 0L })
+        }
+    }
+    fun appBack() {
+        if (released || handed || channel.vod) return
+        if (!holdForPicture) player.volume = 1f
+        if (!parked) return
+        parked = false
+        if (parkedAt != 0L) openCatchup(parkedAt) else if (ts != null) start() else goLive()
+    }
+
     private fun start() {
+        if (m.away && !channel.vod && !m.recordedFrom(player)) { park(if (parked) parkedAt else origin); return }
         openedAt = SystemClock.uptimeMillis(); openedFirst = openedAt; gotPicture = false
         synchronized(framePts) { frameN = 0 }; fps = 0; matchedRate = 0
         // A catch-up stream can start its sound a second or three before its first complete picture: the player shows one frame and holds it
@@ -444,7 +470,7 @@ class Playback(ctx: Context, private val m: AppModel, val channel: Channel) {
         val item = MediaItem.fromUri(udpProxyUrl(cands[ci], m.ui("udpproxy", "")))
         if (strict && origin != 0L) player.setMediaSource(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(appCtx, androidx.media3.extractor.DefaultExtractorsFactory()).createMediaSource(item), startAt)
         else player.setMediaItem(item, startAt)
-        player.prepare(); player.playWhenReady = true; paused = false
+        player.prepare(); player.playWhenReady = !m.away || !channel.vod; paused = !player.playWhenReady
     }
 
     private fun nextCandidate() {

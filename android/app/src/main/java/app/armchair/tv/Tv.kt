@@ -840,6 +840,7 @@ private fun LivePreview(m: AppModel, ch: Channel?) {
             m.livePreview = "" to old      // still ours, but not any channel's, so the full-screen player does not take it
         } else set(null)
         if (attempt == 0) kotlinx.coroutines.delay(if (Th.lowEnd) 900L else 500L)   // a small box waits until the selection has stopped moving
+        if (m.away) return@LaunchedEffect
         if (ch != null && !ch.vod && !ch.url.startsWith("stalker:") && splitAuth(ch.url).second == null) {
             val item = androidx.media3.common.MediaItem.fromUri(ch.url)
             if (reuse && holder[0] === old && old != null) {
@@ -847,6 +848,11 @@ private fun LivePreview(m: AppModel, ch: Channel?) {
                 m.livePreview = ch.id to old
             } else set(build().apply { setMediaItem(item); prepare(); playWhenReady = true }, ch.id)
         }
+    }
+    val backs = remember { m.backs }
+    LaunchedEffect(m.backs) {
+        val q = holder[0]
+        if (m.backs != backs && (q == null || q.playbackState == androidx.media3.common.Player.STATE_IDLE)) { attempt = 0; ownedId = null; restartKey++ }
     }
     LaunchedEffect(m.playing != null) { val q = player; if (m.playing != null && !m.exiting && q != null && m.livePreview?.second === q) q.volume = 0f }
     DisposableEffect(Unit) { onDispose {
@@ -863,6 +869,7 @@ private fun LivePreview(m: AppModel, ch: Channel?) {
         var lastPos = Long.MIN_VALUE; var still = 0
         while (true) {
             kotlinx.coroutines.delay(500)
+            if (m.away && !m.recordedFrom(p)) { still = 0; continue }
             // an error means the provider said no; try again a few times, a little later each time
             if (p.playerError != null && attempt < 4) { kotlinx.coroutines.delay(700L * (attempt + 1)); attempt++; break }
             // A preview left running can end (the provider closes the stream), or stop moving: after a while it is opened again as a new one,
