@@ -357,13 +357,12 @@ object Vod {
         return out
     }
 
-    /** Whole-list read for search: streamed, and only the few fields a result row shows, so a big provider list never sits in memory as JSON. */
-    fun slim(l: Login, kind: String): List<VodItem> {
+    /** Whole-list read for search: streamed, and only the few fields a result row shows, so a big provider list never sits in memory, as JSON or as one object per title. */
+    fun slim(l: Login, kind: String, out: VodCompact.Builder) {
         val movie = kind == "movie"
         val base = l.server.trim().trimEnd('/')
         val url = "$base/player_api.php?username=${l.user}&password=${l.pass}&action=${if (movie) "get_vod_streams" else "get_series"}"
         val idKey = if (movie) "stream_id" else "series_id"; val artKey = if (movie) "stream_icon" else "cover"
-        val out = ArrayList<VodItem>()
         Http.open(url) { stream ->
             val r = android.util.JsonReader(java.io.InputStreamReader(stream, Charsets.UTF_8))
             if (r.peek() != android.util.JsonToken.BEGIN_ARRAY) return@open
@@ -386,11 +385,10 @@ object Vod {
                     }
                 }
                 r.endObject()
-                if (id.isNotEmpty()) out += VodItem(id = id, kind = kind, name = name.trim().ifEmpty { id }, icon = art(icon, "w342"), rating = rating(rate), year = year, ext = ext)
+                if (id.isNotEmpty()) out.add(id, name.trim().ifEmpty { id }, art(icon, "w342"), rating(rate), year, ext)
             }
             r.endArray()
         }
-        return out
     }
     /** The [n] most recently added films or shows (by the provider's "added" time), read as a stream so only those few are ever kept in memory. */
     fun newest(l: Login, kind: String, n: Int): List<VodItem> {

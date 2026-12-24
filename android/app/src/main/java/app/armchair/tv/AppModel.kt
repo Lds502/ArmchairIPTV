@@ -1329,9 +1329,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             val tp = Thread.currentThread(); val was = tp.priority
             try {
                 tp.priority = Thread.MIN_PRIORITY
-                val items = Vod.slim(l, kind)
-                val b = VodCompact.Builder(kind, items.size)
-                for (v in items) b.add(v.id, v.name, v.icon, v.rating, v.year, v.ext)
+                val b = VodCompact.Builder(kind, 0)
+                Vod.slim(l, kind, b)
                 b.build(System.currentTimeMillis())
             } finally { tp.priority = was }
         }
