@@ -205,6 +205,7 @@ Item {
                 fillMode: Image.PreserveAspectFit
                 asynchronous: true
                 source: hud.cur ? hud.cur.icon : ""
+                sourceSize.height: 270
             }
         }
         Column {

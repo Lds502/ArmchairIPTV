@@ -1,8 +1,8 @@
 import QtQuick
-import QtQuick.Effects
+import QtQuick.Window
 
-// A picture with rounded corners. A Rectangle's clip: true cuts at its square
-// bounds, not at its rounded corners, so the picture is masked instead.
+// A picture with rounded corners, filling its box. A Rectangle's clip: true cuts at its square bounds, not at its rounded
+// corners, so a shader rounds the picture as it draws it: one draw each, no off-screen copies.
 Item {
     id: ri
     property alias source: img.source
@@ -15,16 +15,10 @@ Item {
     property bool fadeIn: true              // false: a picture that arrives (or comes back from the cache) just appears; used where a list is rebuilt on every key press
     property bool topOnly: false            // round only the top corners (a card with its caption below)
 
-    layer.enabled: radius > 0
-    layer.effect: MultiEffect {
-        maskEnabled: true
-        maskSource: maskItem
-        maskThresholdMin: 0.5
-        maskSpreadAtMin: 1.0
-    }
     Image {
         id: img
         anchors.fill: parent
+        visible: ri.radius <= 0
         asynchronous: true
         fillMode: Image.PreserveAspectCrop
         opacity: (backend.motionOn && ri.fadeIn) ? 0 : 1
@@ -43,16 +37,16 @@ Item {
             NumberAnimation { target: img; property: "scale"; to: 1; duration: 480; easing.type: Easing.OutCubic }
         }
     }
-    Item {
-        id: maskItem
-        visible: false
-        width: ri.width
-        height: ri.height
-        layer.enabled: true
-        Rectangle {
-            width: parent.width
-            height: parent.height + (ri.topOnly ? ri.radius : 0)
-            radius: ri.radius
-        }
+    ShaderEffect {
+        anchors.fill: parent
+        visible: ri.radius > 0 && img.status === Image.Ready
+        opacity: img.opacity
+        property var source: ri.radius > 0 ? img : null
+        property real radius: Math.min(ri.radius, ri.width / 2, ri.height / 2)
+        property real below: ri.topOnly ? ri.radius : 0
+        property real dpr: Screen.devicePixelRatio
+        property size size: Qt.size(width, height)
+        property size part: Qt.size(width / Math.max(1, img.paintedWidth * img.scale), height / Math.max(1, img.paintedHeight * img.scale))
+        fragmentShader: "round.frag.qsb"
     }
 }
