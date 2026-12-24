@@ -400,13 +400,13 @@ void set_status(const std::string& text, bool problem = false) {
 template <class F> void work(const std::string& kind, int seq, F fn) {
     pending_++;
     emit loadingChanged();
-    const int gen = src_gen_;
+    const int gen = src_gen_, open = open_seq_;
     const std::string sort = vod_cat_ == CONT_ID ? "" : vod_sort_;
-    (kind == "detail" ? detail_workers_ : kind == "cats" ? open_workers_ : workers_).run([this, kind, seq, gen, sort, fn]() mutable {
+    (kind == "detail" ? detail_workers_ : kind == "cats" ? open_workers_ : workers_).run([this, kind, seq, gen, open, sort, fn]() mutable {
         Payload p;
         std::string k = kind;
         try {
-            const bool stale = kind == "detail" ? seq != detail_seq_ : (kind == "chans" || kind == "items") && seq != seq_;
+            const bool stale = kind == "cats" ? open != open_seq_ : kind == "detail" ? seq != detail_seq_ : (kind == "chans" || kind == "items") && seq != seq_;
             if (stale)
                 k = "stale";
             else {
@@ -420,9 +420,12 @@ template <class F> void work(const std::string& kind, int seq, F fn) {
             k = "error";
             p.text = describe_error(e);
         }
-        const bool own = kind != "cats";
-        post([this, k, seq, gen, own, p = std::move(p)]() mutable {
-            apply(own && gen != src_gen_ ? "stale" : k, seq, std::move(p));
+        const bool opening = kind == "cats";
+        post([this, k, seq, gen, open, opening, p = std::move(p)]() mutable {
+            const bool late = opening ? open != open_seq_ : gen != src_gen_;
+            // Taking a playlist apart waits for its threads, so a worker does it.
+            if (late && p.source) workers_.run([source = std::move(p.source)] {});
+            apply(late ? "stale" : k, seq, std::move(p));
         });
     });
 }

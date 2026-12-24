@@ -1941,6 +1941,7 @@ public:
                 begin_load(now);
                 return;
             }
+            open_seq_++;
             set_source(nullptr);
             seq_++;
             cats_.clear();

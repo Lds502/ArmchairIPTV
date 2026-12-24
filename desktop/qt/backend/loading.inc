@@ -4,6 +4,7 @@
 // ---- loading ----
 void begin_load(const std::string& playlist = "") {
     seq_++;
+    const int open = ++open_seq_;
     section_ = "tv";
     sec_cats_.clear();
     emit sectionChanged();
@@ -20,7 +21,7 @@ void begin_load(const std::string& playlist = "") {
     imp_text_.clear();
     imp_frac_ = 0;
     imp_skip_ = false;
-    work("cats", 0, [this, a, playlist, st, cache_dir, light, http, ua](Payload& p) {
+    work("cats", 0, [this, open, a, playlist, st, cache_dir, light, http, ua](Payload& p) {
         auto t0 = std::chrono::steady_clock::now();
         OpenOptions o;
         o.demo = a.demo && playlist.empty();
@@ -44,7 +45,7 @@ void begin_load(const std::string& playlist = "") {
         o.deps.windows = true;
 #endif
         std::shared_ptr<Source> src = open_source(*st, o);
-        first_import(*src);
+        first_import(*src, open);
         p.source = src;
         p.name = src->name;
         log_line("memory after sign-in and first-time setup: " + mem_text());
@@ -61,18 +62,20 @@ void begin_load(const std::string& playlist = "") {
     });
 }
 // A playlist with nothing saved yet has its lists, search index and guide fetched and kept now, with a progress screen.
-void first_import(Source& src) {
+void first_import(Source& src, int open) {
     if (!src.saved || src.saved->has_copy()) return;
     auto steps = src.saved->steps();
     size_t total = steps.size() + 2;
-    auto say = [this, total](const std::string& text, size_t done) {
-        post([this, text, done, total] {
+    auto dropped = [this, open] { return imp_skip_ || open != open_seq_; };
+    auto say = [this, total, open](const std::string& text, size_t done) {
+        post([this, text, done, total, open] {
+            if (open != open_seq_) return;
             imp_text_ = text;
             imp_frac_ = std::min(1.0, static_cast<double>(done) / static_cast<double>(std::max<size_t>(1, total)));
             emit importChanged();
         });
     };
-    imp_on_ = true;
+    if (open == open_seq_) imp_on_ = true;
     say("Getting " + src.name + "...", 0);
     try {
         src.saved->refresh(
@@ -80,8 +83,8 @@ void first_import(Source& src) {
             [&](int i, int, const std::string& label) {
                 say(label.empty() ? std::string("Saving...") : "Fetching " + py_lower(label) + "...", static_cast<size_t>(i));
             },
-            [this] { return imp_skip_.load(); });
-        if (!imp_skip_) {
+            dropped);
+        if (!dropped()) {
             say("Building the search index...", steps.size());
             try {
                 src.catalog->warm_search(false);
@@ -89,7 +92,7 @@ void first_import(Source& src) {
                 log_line(std::string("first-time setup: Search index failed: ") + e.what());
             }
         }
-        if (!imp_skip_ && src.guide) {
+        if (!dropped() && src.guide) {
             say("Fetching the TV guide...", steps.size() + 1);
             try {
                 src.guide->ensure_loaded();
@@ -99,7 +102,7 @@ void first_import(Source& src) {
         }
     } catch (...) {
     }
-    imp_on_ = false;
+    if (open == open_seq_) imp_on_ = false;
     post([this] { emit importChanged(); });
 }
 void trim_async() {
@@ -282,7 +285,8 @@ void resume_on_start() {
     play(ch, {ch}, 0, "");
 }
 // how many channels, films and shows the playlist holds, counted last and gently in the background, and kept
-std::atomic<int> src_gen_{0};  // goes up when another playlist is opened
+std::atomic<int> src_gen_{0};   // goes up when another playlist is opened
+std::atomic<int> open_seq_{0};  // goes up when another playlist is chosen: only the last one chosen is opened
 QTimer totals_timer_;
 int totals_waits_ = 0;
 void warm_totals() {
