@@ -15,6 +15,10 @@ class RecTap {
     /** Where the bytes of a recording go; null while nothing records. */
     @Volatile var out: ByteQueue? = null
     val lock = Any()
+    /** The player has been let go of: nothing more will come. */
+    private var closed = false
+    /** Sends what comes from now on to [q], or ends it when nothing will. Call with [lock] held. */
+    fun sendTo(q: ByteQueue) { if (closed) q.close() else out = q }
     /** How much of the most recent download to keep (0 = none). The player downloads well ahead of the picture, so a recording started now
      *  begins with what was downloaded a little before, to start where the viewer is. */
     @Volatile var keep = 0
@@ -41,7 +45,7 @@ class RecTap {
         val chunks = synchronized(lock) { ring.toList() }
         return HeldBytes(chunks.sumOf { it.size.toLong() } - want, chunks.map { java.io.ByteArrayInputStream(it) })
     }
-    fun close() { out?.close(); disk?.close(); disk = null; forget() }
+    fun close() { synchronized(lock) { closed = true }; out?.close(); disk?.close(); disk = null; forget() }
     fun forget() { synchronized(lock) { ring.clear(); ringBytes = 0 } }
 }
 
@@ -101,7 +105,7 @@ class ByteQueue(private val cap: Long = 8L * 1024 * 1024) {
 fun writeTap(tap: RecTap, q: ByteQueue, lead: Long, extra: Long, o: java.io.OutputStream, onBytes: (Long) -> Unit) {
     try {
         val have: Long; val held: HeldBytes
-        synchronized(tap.lock) { have = minOf(lead + extra, tap.held()); held = tap.last(have); tap.out = q }
+        synchronized(tap.lock) { have = minOf(lead + extra, tap.held()); held = tap.last(have); tap.sendTo(q) }
         val k = KeyframeStart(if (have <= 0L) -1 else maxOf(0L, have - lead).toInt())
         var total = 0L
         fun put(b: ByteArray, off: Int, len: Int) {

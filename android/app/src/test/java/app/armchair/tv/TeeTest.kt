@@ -122,4 +122,12 @@ class TeeTest {
         writeTap(tap, q, 2L * group + 30 * 188, all.size.toLong(), o) { }       // the picture is 20 packets into the fourth of six groups
         assertArrayEquals(pat + pmt + all.copyOfRange(all.size - 3 * group, all.size), o.toByteArray())
     }
+
+    @Test fun aRecordingOfAPlayerAlreadyLetGoOfEnds() {
+        val tap = RecTap()
+        tap.close()
+        val t = thread(isDaemon = true) { writeTap(tap, ByteQueue(), 0L, 0L, ByteArrayOutputStream()) {} }
+        t.join(2000)
+        assertTrue("still waiting", !t.isAlive)
+    }
 }
