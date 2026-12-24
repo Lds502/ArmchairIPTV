@@ -401,15 +401,18 @@ template <class F> void work(const std::string& kind, int seq, F fn) {
     pending_++;
     emit loadingChanged();
     const int gen = src_gen_;
-    (kind == "detail" ? detail_workers_ : workers_).run([this, kind, seq, gen, fn]() mutable {
+    const std::string sort = vod_cat_ == CONT_ID ? "" : vod_sort_;
+    (kind == "detail" ? detail_workers_ : workers_).run([this, kind, seq, gen, sort, fn]() mutable {
         Payload p;
         std::string k = kind;
         try {
             const bool stale = kind == "detail" ? seq != detail_seq_ : (kind == "chans" || kind == "items") && seq != seq_;
             if (stale)
                 k = "stale";
-            else
+            else {
                 fn(p);
+                if (kind == "items") p.list = item_list(std::move(p.rows), p.favids, sort);
+            }
         } catch (const NoPlaylists& e) {
             k = "setup";
             p.text = e.what();

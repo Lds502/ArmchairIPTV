@@ -129,6 +129,13 @@ static int lead(const std::vector<Json>& cats) {
     }
     return static_cast<int>(cats.size()) > n ? n : 0;
 }
+static ItemList item_list(std::vector<Json> rows, const std::vector<Json>& favids, const std::string& sort) {
+    std::set<std::string> fav;
+    for (const auto& id : favids) fav.insert(id.dump());
+    rows = sort_vod(std::move(rows), sort);
+    for (auto& r : rows) r.set("fav", Json(fav.count(r.get("id").dump()) > 0));
+    return ItemList(std::move(rows));
+}
 static std::vector<Json> sort_vod(std::vector<Json> rows, const std::string& mode) {
     auto num = [](const Json& v) {
         auto f = py_float(Json(py_str(v)));

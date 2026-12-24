@@ -75,6 +75,19 @@ private:
     ChannelRows rows_;
 };
 
+// Films or shows with the index the grid needs. A long list takes many frames to build, so a worker builds it.
+struct ItemList {
+    std::vector<Json> rows;
+    std::unordered_map<std::string, std::vector<int>> by_icon;
+    ItemList() = default;
+    explicit ItemList(std::vector<Json> r) : rows(std::move(r)) {
+        for (int i = 0; i < static_cast<int>(rows.size()); i++) {
+            std::string icon = rows[i].get("icon").is_string() ? rows[i].get("icon").str() : "";
+            if (!icon.empty()) by_icon[icon].push_back(i);
+        }
+    }
+};
+
 // Movies or series of one category, for the poster grid.
 class ItemModel : public QAbstractListModel {
     Q_OBJECT
@@ -129,14 +142,11 @@ public:
     void refreshNames() {
         if (!rows_.empty()) emit dataChanged(index(0), index(static_cast<int>(rows_.size()) - 1), {NameRole});
     }
-    void setRows(const std::vector<Json>& rows) {
+    // Hands back the list it replaces: freeing a long one is also work for a worker.
+    ItemList setRows(ItemList list) {
         beginResetModel();
-        rows_ = rows;
-        by_icon_.clear();
-        for (int i = 0; i < static_cast<int>(rows_.size()); i++) {
-            std::string icon = rows_[i].get("icon").is_string() ? rows_[i].get("icon").str() : "";
-            if (!icon.empty()) by_icon_[icon].push_back(i);
-        }
+        rows_.swap(list.rows);
+        by_icon_.swap(list.by_icon);
         endResetModel();
         if (art_) {  // the first screenful, first
             for (int i = std::min<int>(150, static_cast<int>(rows_.size())) - 1; i >= 0; i--) {
@@ -144,6 +154,7 @@ public:
                 if (!icon.empty()) art_->request(icon, "poster");
             }
         }
+        return list;
     }
     void artReady(const std::string& url) {
         auto it = by_icon_.find(url);

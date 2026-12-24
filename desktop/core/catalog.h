@@ -553,19 +553,23 @@ public:
         return on;
     }
 
-    // {"id", "name", "icon", "sub", ...} per film or show, in the provider's order; kept for a quarter of an hour.
-    std::vector<Json> vod_items(const std::string& kind, const std::string& category_id) {
+    // {"id", "name", "icon", "sub", ...} per film or show, in the provider's order, the first `most` of them; kept for a quarter
+    // of an hour.
+    std::vector<Json> vod_items(const std::string& kind, const std::string& category_id, size_t most = SIZE_MAX) {
+        auto first = [most](const std::vector<Json>& all) {
+            return std::vector<Json>(all.begin(), all.begin() + static_cast<long>(std::min(most, all.size())));
+        };
         bool movies = kind == "movies";
         double now = clock();
         {
             std::lock_guard<std::mutex> lk(vodc_mx_);
             for (auto& c : vod_cache_)
-                if (c.kind == kind && c.cat == category_id && now - c.time < 900) return c.rows;
+                if (c.kind == kind && c.cat == category_id && now - c.time < 900) return first(c.rows);
         }
         std::vector<Json> out;
         if (category_id.empty() && saved) {
             RowSource rs = row_source(kind);
-            for (size_t i = 0; i < rs.size(); i++) {
+            for (size_t i = 0; i < rs.size() && out.size() < most; i++) {
                 Json row = vod_row(rs.at(i), movies);
                 if (row.truthy()) out.push_back(row);
             }
@@ -585,6 +589,7 @@ public:
         } else {
             remember_vod(kind, category_id, now, out);
         }
+        if (out.size() > most) out.resize(most);
         return out;
     }
     std::string last_empty_note() {

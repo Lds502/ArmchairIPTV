@@ -1818,7 +1818,7 @@ public:
             if (it == search_.rows.end() || index < 0 || index >= static_cast<int>(it->second.size())) return;
             Json row = without_fav(it->second[index]);
             row.set("kind", Json("movie"));
-            items.setRows(std::vector<Json>{row});
+            items.setRows(ItemList({row}));
             ok = true;
         });
         return ok;
@@ -2002,6 +2002,7 @@ private:
     struct Payload {
         std::string name;
         std::vector<Json> cats, rows, favids;
+        ItemList list;  // "items": rows, sorted and marked
         Json obj;
         std::shared_ptr<Source> source;
         std::string text;

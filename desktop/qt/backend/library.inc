@@ -211,14 +211,10 @@ RecPlan rec_plan(const std::string& sec) {  // everything the background work ne
 std::vector<Json> recommend_rows(Catalog& cat, const std::string& sec, const RecPlan& plan) {
     std::vector<Json> pool;
     for (const auto& cid : plan.cats) {
-        auto v = cat.vod_items(sec, cid);
-        if (v.size() > 400) v.resize(400);
+        auto v = cat.vod_items(sec, cid, 400);
         pool.insert(pool.end(), v.begin(), v.end());
     }
-    if (pool.empty()) {
-        pool = cat.vod_items(sec, "");
-        if (pool.size() > 600) pool.resize(600);
-    }
+    if (pool.empty()) pool = cat.vod_items(sec, "", 600);
     rec::MetaCache& cache = meta_cache();
     std::string pid = plan.pid;
     auto meta_of = [&cache, pid](const Json& r) {

@@ -177,17 +177,9 @@ void on_section(Payload p) {
         set_status(std::to_string(cats_.size()) + " categories");
 }
 void on_items(Payload p) {
-    std::set<std::string> fav;
-    for (const auto& id : p.favids) fav.insert(id.dump());
-    std::vector<Json> rows = std::move(p.rows);
-    if (vod_cat_ != CONT_ID) rows = sort_vod(std::move(rows), vod_sort_);
-    for (auto& r : rows) {
-        Json c = r;
-        c.set("fav", Json(fav.count(r.get("id").dump()) > 0));
-        r = c;
-    }
-    items.setRows(rows);
-    if (rows.empty()) {  // nothing selected: no leftover artwork or text
+    const size_t n = p.list.rows.size();
+    workers_.run([old = items.setRows(std::move(p.list))] {});
+    if (n == 0) {  // nothing selected: no leftover artwork or text
         if (vod_cat_ != FAV_ID && vod_cat_ != CONT_ID && vod_cat_ != REC_ID)
             log_line("empty list: " +
                      (catalog() && !catalog()->last_empty_note().empty() ? catalog()->last_empty_note() : std::string("no reason given")));
@@ -195,8 +187,8 @@ void on_items(Payload p) {
         detail_raw_ = Json::object();
         publish_detail();
     }
-    set_status(vod_cat_ == REC_ID && rows.empty() ? rec_empty_text()
-                                                  : std::to_string(rows.size()) + (section_ == "movies" ? " movies" : " series"));
+    set_status(vod_cat_ == REC_ID && n == 0 ? rec_empty_text()
+                                                  : std::to_string(n) + (section_ == "movies" ? " movies" : " series"));
 }
 void on_detail(Payload p) {
     Json got = p.obj;
