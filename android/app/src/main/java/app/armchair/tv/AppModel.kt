@@ -291,6 +291,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             recFiles = l; recIdx = recIdx.coerceIn(0, (recFiles.size - 1).coerceAtLeast(0))
         }
     }
+    private fun keepRecording() = RecordService.show(getApplication(), recording.values.map { it.name })
     fun toggleRecord(c: Channel) {
         recording[c.id]?.let { it.job.cancel(); return }
         val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmm", java.util.Locale.US).format(java.util.Date())
@@ -312,10 +313,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             catch (e: Exception) { android.util.Log.w("Rec", "failed: ${e.message}"); val t = "Recording stopped: ${e.message}"; if (playing != null) recNote = t else toast(t) }
             finally {
                 withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { rec.file?.let { if (it.exists() && it.length() < 1024) it.delete() } }
-                recording.remove(c.id); refreshRecs()
+                recording.remove(c.id); keepRecording(); refreshRecs()
             }
         }
         recording[c.id] = rec; recNote = ""
+        keepRecording()
         viewModelScope.launch { kotlinx.coroutines.delay(1500); refreshRecs() }
     }
     fun deleteRec(f: java.io.File) { if (recording.values.any { it.file == f }) return; f.delete(); refreshRecs() }
