@@ -4,10 +4,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.io.IOException
 import java.io.OutputStream
 
-class RoomStreamTest {
+class RecorderTest {
     private val mb = 1024 * 1024
 
     private class Count : OutputStream() {
@@ -32,5 +33,13 @@ class RoomStreamTest {
         val file = Count()
         RoomStream({ 0L }) { file }.use { o -> repeat(40) { o.write(ByteArray(mb)) } }
         assertEquals(40L * mb, file.n)
+    }
+
+    @Test fun aSecondRecordingInTheSameMinuteKeepsTheFirst() {
+        val dir = File(System.getProperty("java.io.tmpdir"), "rec-test-" + System.nanoTime()).apply { mkdirs() }
+        val made = List(3) { Recorder.newFile(dir, "BBC_One__20261224_1530").apply { writeText("x") } }
+        assertEquals(listOf("BBC_One__20261224_1530.ts", "BBC_One__20261224_1530_2.ts", "BBC_One__20261224_1530_3.ts"), made.map { it.name })
+        assertEquals(listOf("BBC One", "BBC One", "BBC One"), made.map { Recorder.title(it) })
+        dir.deleteRecursively()
     }
 }

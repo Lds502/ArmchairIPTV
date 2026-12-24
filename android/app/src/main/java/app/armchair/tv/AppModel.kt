@@ -294,7 +294,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun toggleRecord(c: Channel) {
         recording[c.id]?.let { it.job.cancel(); return }
         val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmm", java.util.Locale.US).format(java.util.Date())
-        val name = c.name.replace(Regex("[^A-Za-z0-9]+"), "_").trim('_') + "__" + stamp + ".ts"
+        val name = c.name.replace(Regex("[^A-Za-z0-9]+"), "_").trim('_') + "__" + stamp
         val limit = ui("reclimit", "off").toIntOrNull() ?: 0
         // The channel on screen is recorded from the stream the player is already reading (one connection, and the recording is where the viewer is).
         // Any other channel has a connection of its own.
@@ -304,7 +304,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val rec = ActiveRec(c.name)
         rec.job = viewModelScope.launch {
             try {
-                val f = withContext(Dispatchers.IO) { java.io.File(Recorder.dir(this@AppModel), name) }
+                val f = withContext(Dispatchers.IO) { Recorder.newFile(Recorder.dir(this@AppModel), name) }
                 rec.file = f
                 if (pbk != null) Recorder.tee(pbk, f, limit) { recBytes = it } else if (shift != null) Recorder.fromShift(onScreen!!, shift, f, limit) { recBytes = it } else Recorder.run(this@AppModel, c, f, limit) { recBytes = it }
             }

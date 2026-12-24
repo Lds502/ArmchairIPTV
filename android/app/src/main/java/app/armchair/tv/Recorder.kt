@@ -66,6 +66,9 @@ object Recorder {
     }
     fun dir(m: AppModel): File { custom(m)?.let { return it }; val all = m.recDirs(); return all.getOrElse(m.uiInt("recdir", 0)) { all[0] }.also { it.mkdirs() } }
 
+    /** A new file in [dir]: a second recording of a channel in the same minute gets a number, not the first one's place. */
+    fun newFile(dir: File, name: String): File = generateSequence(1) { it + 1 }.map { File(dir, if (it == 1) "$name.ts" else "${name}_$it.ts") }.first { !it.exists() }
+
     /** Recordings on every storage, newest first. */
     fun list(m: AppModel): List<File> = (m.recDirs() + listOfNotNull(custom(m))).distinct().flatMap { d -> d.listFiles { f -> f.isFile && f.length() > 0 && f.extension.equals("ts", true) }?.toList() ?: emptyList() }.sortedByDescending { it.lastModified() }
 
