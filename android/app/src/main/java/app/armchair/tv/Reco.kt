@@ -115,7 +115,7 @@ object Reco {
             if (w < 0.05) continue
             w *= Math.pow(0.5, maxOf(0L, now - (if (e.at > 0) e.at else now)) / HALF_LIFE_MS)
             total += w
-            for ((f, toks) in facets(metaOf(e))) for (t in toks.toSet()) sums.getValue(f).merge(t, w) { a, b -> a + b }
+            for ((f, toks) in facets(metaOf(e))) { val s = sums.getValue(f); for (t in toks.toSet()) s[t] = (s[t] ?: 0.0) + w }
         }
         if (total <= 0) return Profile(0.0, FACET_W.keys.associateWith { emptyMap<String, Double>() })
         return Profile(total, sums.mapValues { (_, d) -> d.mapValues { it.value / total } })

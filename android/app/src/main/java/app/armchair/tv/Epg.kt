@@ -203,7 +203,8 @@ object Xmltv {
                                 if (ev == XmlPullParser.START_TAG && p.name == "display-name") {
                                     val n = normalizeName(p.nextText())
                                     if (id.isNotEmpty() && n in wantedNames && id !in wantedIds) {
-                                        nameToId.putIfAbsent(n, id); matched += id
+                                        if (n !in nameToId) nameToId[n] = id
+                                        matched += id
                                     }
                                 }
                             }

@@ -90,7 +90,7 @@ class MainActivity : ComponentActivity() {
                 try { startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
                 catch (_: Exception) { model.pickNote = "This device has no screen for file access, so a folder can't be chosen" }
             }
-        } else requestPermissions(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE, android.Manifest.permission.READ_EXTERNAL_STORAGE), 41)
+        } else androidx.core.app.ActivityCompat.requestPermissions(this, arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE, android.Manifest.permission.READ_EXTERNAL_STORAGE), 41)
     }
 
     /** The launcher icon follows the theme (Settings > Appearance > App icon colour), changed when the app is left. */

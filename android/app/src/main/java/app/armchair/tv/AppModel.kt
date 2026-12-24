@@ -264,7 +264,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun storageOk(): Boolean {
         val ctx = getApplication<android.app.Application>()
         return if (android.os.Build.VERSION.SDK_INT >= 30) android.os.Environment.isExternalStorageManager()
-        else ctx.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        else androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.WRITE_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED
     }
     /** Settings > Recording > Choose a folder: the browser if the app may see the device's folders, otherwise the system's question first. */
     fun openFolderPick() {
@@ -1343,7 +1343,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     // ---- search over every movie / show (the whole list is fetched once, then kept for three hours)
     private val vodSearchIdx = java.util.concurrent.ConcurrentHashMap<String, VodCompact>()
-    private val vodRefreshing = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val vodRefreshing = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
     // one lock for each list, so the movies and the shows are read side by side (a second search for the same list waits for the one in progress)
     private val vodIdxLocks = mapOf("movie" to kotlinx.coroutines.sync.Mutex(), "series" to kotlinx.coroutines.sync.Mutex())
     private val VOD_FRESH = 10_800_000L              // a copy this young is used as it is

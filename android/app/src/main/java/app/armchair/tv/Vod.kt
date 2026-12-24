@@ -275,7 +275,7 @@ object Vod {
     @Volatile var cacheDir: java.io.File? = null
     private const val LIST_FRESH = 6L * 3_600_000L          // younger than this: used as it is
     private const val LIST_KEEP = 7L * 86_400_000L          // older than this: not used at all
-    private val listRefreshing = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val listRefreshing = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
 
     private fun listKey(l: Login, action: String, extra: String) = "${l.server.trim().lowercase()}|${l.user}|$action|$extra"
     private fun listFile(l: Login, action: String, extra: String): java.io.File? {

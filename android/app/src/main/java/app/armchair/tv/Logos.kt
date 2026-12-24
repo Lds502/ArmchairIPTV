@@ -39,9 +39,9 @@ class LogoFolder {
             // the folder itself first, then deeper ones, so a file at the top wins over the same name in a subfolder
             val files = folder.walkTopDown().onEnter { !it.name.startsWith(".") }.filter { it.isFile && it.extension.lowercase() in IMAGES }
                 .sortedWith(compareBy({ it.path.count { c -> c == File.separatorChar } }, { it.path })).toList()
-            for (f in files) index.putIfAbsent(norm(f.nameWithoutExtension), f)
+            for (f in files) index.getOrPut(norm(f.nameWithoutExtension)) { f }
             // bbc-one-uk.png also answers to "BBC One", after every full name so those win
-            for (f in files) COUNTRY_TAIL.find(f.nameWithoutExtension)?.let { index.putIfAbsent(norm(f.nameWithoutExtension.substring(0, it.range.first)), f) }
+            for (f in files) COUNTRY_TAIL.find(f.nameWithoutExtension)?.let { index.getOrPut(norm(f.nameWithoutExtension.substring(0, it.range.first))) { f } }
         } catch (_: Exception) {}
         stems = index.entries.filter { it.key.length >= 4 }.sortedByDescending { it.key.length }.map { it.key to it.value }
     }
