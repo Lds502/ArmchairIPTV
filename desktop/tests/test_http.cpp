@@ -41,6 +41,8 @@ struct Server : QTcpServer {
         } else if (path == "/long") {
             s->write("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n[{\"whole\":1}]");
             s->disconnectFromHost();
+        } else if (path == "/stall") {
+            s->write("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n[{\"half\":");
         } else if (path == "/slow") {
             QTimer::singleShot(1500, s, [s] { s->write(reply("ok")); });
         } else if (path == "/never") {
@@ -91,6 +93,14 @@ int main(int argc, char** argv) {
     CHECK(get("/big", 1000).body.size() > 1000);
     CHECK(fails_as("/cut") == "RequestException");
     CHECK(get("/long").body == "[{\"whole\":1}]");
+    std::string stalled;
+    try {
+        HttpRequest r;
+        r.url = at + "/stall";
+        r.read_timeout = r.connect_timeout = 1;
+        http.send(r);
+    } catch (const NetError& e) { stalled = e.kind; }
+    CHECK(stalled == "Timeout");
 
     HttpRequest login;
     login.url = at + "/login";

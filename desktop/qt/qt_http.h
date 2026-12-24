@@ -280,8 +280,10 @@ private:
         if (over && !call.capped) throw NetError("ContentTooLarge", "the reply is too large");
         // A server can name a wrong length and still send everything; any other reply cut short fails, but the server is there.
         if (reply.error() != QNetworkReply::NoError && !over && r.status >= 200 && r.status < 300 &&
-            !Json::parse(call.body.toStdString()))
+            !Json::parse(call.body.toStdString())) {
+            if (reply.error() == QNetworkReply::OperationCanceledError || reply.error() == QNetworkReply::TimeoutError) throw_failure(reply);
             throw NetError("RequestException", reply.errorString().toStdString());
+        }
         r.body.assign(call.body.constData(), static_cast<size_t>(call.body.size()));
         r.content_type = reply.header(QNetworkRequest::ContentTypeHeader).toString().toStdString();
         r.encoding = encoding_from_content_type(r.content_type);
