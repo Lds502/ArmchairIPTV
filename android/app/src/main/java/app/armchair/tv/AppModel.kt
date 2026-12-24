@@ -395,6 +395,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     init {
         Vod.cacheDir = java.io.File(getApplication<Application>().filesDir, "vodlists")      // the films and shows lists kept on disk
+        val left = TimeShift.leftovers(getApplication<Application>().cacheDir)      // listed before anything new is kept there
+        viewModelScope.launch(Dispatchers.IO) { left.forEach { it.deleteRecursively() } }
         clock24 = store.clock24
         viewModelScope.launch { while (true) { delay(20_000); now = System.currentTimeMillis() } }
     }

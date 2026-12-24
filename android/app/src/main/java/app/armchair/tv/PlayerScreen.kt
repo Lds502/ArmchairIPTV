@@ -497,7 +497,6 @@ class Playback(ctx: Context, private val m: AppModel, val channel: Channel) {
                 if (real != null) { note = ""; open(listOf(real)) } else note = "Can't get this channel from the portal"
             }
         } else if (rewindMin > 0 && u.contains(".m3u8")) {
-            TimeShift.sweepOnce(m.getApplication<android.app.Application>())
             val t = TimeShift.create(m.getApplication<android.app.Application>(), u, rewindMin * 60_000L); ts = t
             open(listOf(t.url, splitAuth(u).first))     // if the local copy can't start, the channel's own address follows
         } else open(listOf(splitAuth(u).first))

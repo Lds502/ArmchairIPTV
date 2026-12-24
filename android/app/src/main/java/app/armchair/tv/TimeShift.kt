@@ -208,10 +208,8 @@ class TimeShift(private val upstream: String, private val windowMs: Long, privat
     }
 
     companion object {
-        /** Leftovers from a run that was killed. */
-        private var swept = false
-        fun sweepOnce(ctx: Context) { if (!swept) { swept = true; sweep(ctx) } }
-        fun sweep(ctx: Context) { try { File(ctx.cacheDir, "timeshift").deleteRecursively() } catch (_: Exception) {} }
+        /** What a run that was killed left behind: kept rewind parts, and the download kept for recordings. */
+        fun leftovers(cacheDir: File): List<File> = listOf("timeshift", "recbuf").flatMap { File(cacheDir, it).listFiles()?.toList() ?: emptyList() }
         fun create(ctx: Context, upstream: String, windowMs: Long): TimeShift =
             TimeShift(upstream, windowMs, File(ctx.cacheDir, "timeshift/" + System.nanoTime())).start()
     }
