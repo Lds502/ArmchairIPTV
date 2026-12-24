@@ -379,13 +379,14 @@ public:
         command_if({"show-text", t, std::to_string(ms)});
     }
     void shutdown() {
+        if (embedded) return;  // see main()
         mpv_handle* m;
         {
             std::lock_guard<std::mutex> g(lock_);
-            m = mpv_;
-            mpv_ = nullptr;
+            m = mpv_ ? mpv_ : closed_;
+            mpv_ = closed_ = nullptr;
         }
-        if (m && !embedded) terminate(m);  // embedded: see main()
+        if (m) terminate(m);
     }
 
 signals:
@@ -405,7 +406,9 @@ private:
     std::vector<std::pair<std::string, std::string>> extra_;
     mutable std::mutex lock_;
     mpv_handle* mpv_ = nullptr;
+    mpv_handle* closed_ = nullptr;  // its window was closed: no longer used, still to be destroyed
     std::thread events_;
+    std::mutex af_lock_;  // af_set_ and af_known_
     std::atomic<bool> stop_events_{false};
     double t0_ = 0;
     std::atomic<bool> first_{false}, refused_{false};
@@ -477,6 +480,7 @@ private:
     // Volume levelling and dialogue boost: the filter depends on how many channels the stream has, so it is worked out when it
     // changes.
     void apply_af() {
+        std::lock_guard<std::mutex> g(af_lock_);
         mpv_handle* m = handle();
         if (!m) return;
         int ch = 0;
@@ -603,8 +607,6 @@ private:
         for (const char* k : {"ESC", "BS", "q", "STOP"}) bind(m, k, "stop");
         mpv_observe_property(m, 0, "idle-active", MPV_FORMAT_FLAG);
         mpv_observe_property(m, 1, "audio-params", MPV_FORMAT_NODE);
-        af_known_ = false;
-        apply_af();
     }
     // Embedded: the events and properties the controls show.
     void observe(mpv_handle* m) {
@@ -620,36 +622,45 @@ private:
     }
 
     mpv_handle* ensure() {
-        std::string failure;
-        mpv_handle* m = nullptr;
+        mpv_handle* m;
         {
             std::lock_guard<std::mutex> g(lock_);
             if (mpv_) return mpv_;
+            if (closed_ && embedded) events_.join();  // its renderer still holds it
+            if (closed_ && !embedded) terminate(closed_);
+            closed_ = nullptr;
             m = make();
             try {
                 configure(m);
-            } catch (const std::exception& e) {
-                failure = e.what();
-                m = nullptr;
+            } catch (...) {
+                mpv_terminate_destroy(m);
+                throw;
             }
-            if (m) {
-                mpv_ = m;
-                start_events(m);
-                return m;
-            }
+            mpv_ = m;
+            stop_events_ = false;
+            events_ = std::thread([this, m] { run_events(m); });
         }
-        throw std::runtime_error(failure);
+        if (!embedded) {
+            {
+                std::lock_guard<std::mutex> g(af_lock_);
+                af_known_ = false;
+            }
+            apply_af();
+        }
+        return m;
     }
-    void start_events(mpv_handle* m) {
-        if (events_.joinable()) events_.detach();
-        stop_events_ = false;
-        events_ = std::thread([this, m] { run_events(m); });
+    // The event thread reads from m, so it ends first. m is no longer in mpv_ or closed_ here.
+    void terminate(mpv_handle* m) {
+        stop_events_ = true;
+        mpv_wakeup(m);
+        if (events_.joinable()) events_.join();
+        mpv_terminate_destroy(m);
     }
-    void terminate(mpv_handle* m) { mpv_terminate_destroy(m); }
     void discard(mpv_handle* m) {
         {
             std::lock_guard<std::mutex> g(lock_);
-            if (mpv_ == m) mpv_ = nullptr;
+            if (mpv_ != m && closed_ != m) return;
+            mpv_ = closed_ = nullptr;
         }
         terminate(m);
     }
@@ -661,9 +672,13 @@ private:
             if (ev->event_id == MPV_EVENT_SHUTDOWN) {
                 std::lock_guard<std::mutex> g(
                     lock_);  // the core is gone (its window was closed, say): forget it, but only if it is still the current one
-                if (mpv_ == m) mpv_ = nullptr;
+                if (mpv_ == m) {
+                    mpv_ = nullptr;
+                    closed_ = m;
+                }
                 return;
             }
+            if (stop_events_) return;
             if (ev->event_id == MPV_EVENT_NONE) continue;
             guarded("mpv event", [&] { handle_event(ev); });
         }

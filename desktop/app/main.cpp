@@ -313,6 +313,7 @@ int main(int argc, char** argv) {
     if (args.embedded) {  // libmpv hangs in terminate while a render context is alive and the scene is gone: leave without it
         backend.close();
         mpv_video_state().mark(false);
+        settings->sync();
         log_line("---- exit ----");
         std::_Exit(code);
     }
