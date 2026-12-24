@@ -61,4 +61,5 @@ dependencies {
     implementation("androidx.profileinstaller:profileinstaller:1.3.1")   // installs baseline-prof.txt on devices without the Play Store (a Fire Stick)
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    testImplementation("junit:junit:4.13.2")
 }

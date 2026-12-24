@@ -133,7 +133,35 @@ object Xmltv {
 
     /** YYYYMMDDHHMMSS [+-ZZZZ]; the offset may follow without a space. No offset means local time. */
     fun time(s: String?): Long? {
-        val m = tre.find(s?.trim() ?: return null) ?: return null
+        val t = s?.trim() ?: return null
+        return quick(t) ?: search(t)
+    }
+
+    /** The usual spelling of a date, read digit by digit: a big guide holds hundreds of thousands. Null for any other spelling. */
+    private fun quick(t: String): Long? {
+        fun num(at: Int, n: Int): Int {
+            var v = 0
+            for (i in at until at + n) { val d = (t.getOrNull(i) ?: return -1) - '0'; if (d !in 0..9) return -1; v = v * 10 + d }
+            return v
+        }
+        val year = num(0, 4); val month = num(4, 2); val day = num(6, 2); val hour = num(8, 2); val min = num(10, 2); val sec = num(12, 2)
+        if (year < 1600 || month !in 1..12 || day < 0 || hour < 0 || min < 0 || sec < 0) return null
+        var i = 14
+        while (i < t.length && t[i] == ' ') i++
+        val off = when (t.getOrNull(i)) {
+            'Z', 'z' -> 0
+            '+', '-' -> { val h = num(i + 1, 2); val m = num(i + 3, 2); if (h < 0 || m < 0) return null; (h * 60 + m) * (if (t[i] == '-') -1 else 1) }
+            null -> return GregorianCalendar().apply { clear(); set(year, month - 1, day, hour, min, sec) }.timeInMillis
+            else -> return null
+        }
+        // days since 1970, with the year starting in March so that the leap day comes last
+        val y = if (month > 2) year else year - 1
+        val days = y * 365L + y / 4 - y / 100 + y / 400 + (153 * (month + (if (month > 2) -3 else 9)) + 2) / 5 + day - 1 - 719468
+        return (((days * 24 + hour) * 60 + min - off) * 60 + sec) * 1000
+    }
+
+    private fun search(t: String): Long? {
+        val m = tre.find(t) ?: return null
         val g = m.groupValues
         val off = g[7]
         val tz = if (off.isEmpty()) TimeZone.getDefault() else TimeZone.getTimeZone("UTC")
