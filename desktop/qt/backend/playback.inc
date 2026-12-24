@@ -343,11 +343,11 @@ void watch_buffering() {
     if (waiting) {
         stall_t0_ = dry ? now : pos_at_;
         stalls_++;
-        Json ahead = player_->stream_props().get("demuxer_cache_duration");
+        const auto ahead = player_->number("demuxer-cache-duration");
         char b[32];
-        std::snprintf(b, sizeof b, "%.1f s", ahead.is_null() ? 0.0 : ahead.number());
+        std::snprintf(b, sizeof b, "%.1f s", ahead.value_or(0.0));
         log_line(std::string("stall: ") + (dry ? "the sound ran dry" : "the picture stopped moving") + " (stall " +
-                 std::to_string(stalls_) + " on this channel; data waiting in the buffer: " + (ahead.is_null() ? "unknown" : b) +
+                 std::to_string(stalls_) + " on this channel; data waiting in the buffer: " + (ahead ? b : "unknown") +
                  "; " + (vod_ ? "film" : "live") + ")");
     } else if (playing_) {
         char b[32];

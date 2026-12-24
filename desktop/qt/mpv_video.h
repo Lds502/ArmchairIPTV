@@ -72,10 +72,7 @@ class MpvVideo : public QQuickFramebufferObject {
     Q_PROPERTY(bool hold READ hold WRITE setHold NOTIFY
                    holdChanged)  // while true the picture is not redrawn: a menu sliding over it has the GPU to itself
 public:
-    explicit MpvVideo(QQuickItem* parent = nullptr) : QQuickFramebufferObject(parent) {
-        connect(this, &MpvVideo::frameWanted, this, &QQuickItem::update,
-                Qt::QueuedConnection);  // from mpv's thread: draw again, on the GUI thread
-    }
+    explicit MpvVideo(QQuickItem* parent = nullptr) : QQuickFramebufferObject(parent) {}
     bool hold() const { return hold_; }
     void setHold(bool v) {
         if (v == hold_) return;
@@ -85,7 +82,6 @@ public:
     }
     Renderer* createRenderer() const override;
 signals:
-    void frameWanted();
     void failed(const QString& why);
     void holdChanged();
 
@@ -190,7 +186,7 @@ private:
         S.asked++;
         if (S.last_ask == 0) S.last_ask = steady_secs();
         auto* r = static_cast<MpvRenderer*>(self);
-        QMetaObject::invokeMethod(r->item_, &MpvVideo::frameWanted, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(r->item_, &QQuickItem::update, Qt::QueuedConnection);  // from mpv's thread to the window's
     }
     void finish(double t0) {
         QOpenGLContext* gl = QOpenGLContext::currentContext();

@@ -283,9 +283,7 @@ bool playing() const {
     return playing_;
 }
 double time_pos_now() {
-    if (!player_) return -1;
-    Json v = player_->freeze_props().get("time_pos");
-    return v.is_number() ? v.number() : -1;
+    return player_ ? player_->number("time-pos").value_or(-1) : -1;
 }
 std::string freeze_line() {  // what mpv is doing while nothing is being drawn (window thread)
     if (!player_) return "";

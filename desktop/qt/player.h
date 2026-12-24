@@ -230,6 +230,16 @@ public:
         }
     }  // flip what mpv is really doing
 
+    // One of mpv's numbers. Each one asked for can keep the caller waiting while mpv is busy, so the window thread asks for one.
+    std::optional<double> number(const std::string& name) {
+        mpv_handle* m = handle();
+        double v = 0;
+        if (!m) return std::nullopt;
+        SlowCall slow("get", &name);
+        if (mpv_get_property(m, name.c_str(), MPV_FORMAT_DOUBLE, &v) < 0) return std::nullopt;
+        return v;
+    }
+
     // (start, end) of the picture already received around the playing point, in the file's own time; (0, 0) when unknown.
     std::pair<double, double> cache_range() {
         auto r = seekable_around();
