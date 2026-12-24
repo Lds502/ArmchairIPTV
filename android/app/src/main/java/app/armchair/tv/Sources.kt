@@ -25,6 +25,16 @@ object Http {
         }
     }
 
+    /** The response as text, a piece at a time. */
+    fun <T> text(url: String, read: (java.io.Reader) -> T): T {
+        val (clean, basic) = splitAuth(url)
+        val req = Request.Builder().url(clean).header("User-Agent", userAgent).apply { basic?.let { header("Authorization", it) } }.build()
+        client.newCall(req).execute().use { r ->
+            if (!r.isSuccessful) error("HTTP ${r.code} from ${url.toHttpUrl().host}")
+            return read(r.body?.charStream() ?: "".reader())
+        }
+    }
+
     /** Reads the response as a stream, so a very large list is never held as one string. */
     fun open(url: String, auth: String? = null, read: (java.io.InputStream) -> Unit) {
         val (clean, basic) = splitAuth(url)
@@ -111,13 +121,13 @@ class UrlIds {
 object M3u {
     private val attr = Regex("""([\w-]+)="([^"]*)"""")
 
-    fun parse(text: String): Playlist {
+    fun parse(lines: Sequence<String>): Playlist {
         val out = ArrayList<Channel>()
         val ids = UrlIds()
         var epgUrl: String? = null
         var name = ""; var group = "Other"; var logo: String? = null; var epg: String? = null; var chno: Int? = null
         var pending = false
-        for (raw in text.lineSequence()) {
+        for (raw in lines) {
             val line = raw.trim()
             if (line.startsWith("#EXTM3U")) {
                 val a = attr.findAll(line).associate { it.groupValues[1].lowercase() to it.groupValues[2] }
@@ -138,7 +148,7 @@ object M3u {
         return Playlist(out, epgUrl)
     }
 
-    fun load(url: String): Playlist = parse(Http.get(url))
+    fun load(url: String): Playlist = Http.text(url) { r -> parse(r.buffered().lineSequence()) }
 }
 
 /** A link with a login in it (http://user:pass@host/...) as the link without it plus a Basic authorization header value, or the link and null. */
