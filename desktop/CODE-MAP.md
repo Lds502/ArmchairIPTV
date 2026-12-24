@@ -36,6 +36,8 @@ To add a method that QML calls, put it in `backend.h` with `Q_INVOKABLE`. To add
 
 ## `qml/`
 
+These are compiled into the program. To try a change without building, start it with `ARMCHAIR_QML=<this folder>`.
+
 | File | What it is |
 |---|---|
 | `Main.qml` | The window: the key handling, the rail, the guide, the film grids, search, episodes |
@@ -47,6 +49,8 @@ To add a method that QML calls, put it in `backend.h` with `Q_INVOKABLE`. To add
 | `SettingsScreen.qml`, `SetupForm.qml`, `PlaylistsScreen.qml`, `FavouritesScreen.qml`, `LibraryScreen.qml` | The other full screens |
 | `MovieInfo.qml`, `VodMenu.qml`, `ResumeMenu.qml`, `ChannelMenu.qml`, `ImportOverlay.qml` | Menus and overlays |
 | `Preview.qml`, `VideoSurface.qml`, `Backdrop.qml`, `Logo.qml`, `RoundImage.qml`, `MarqueeText.qml`, `FadeIn.qml`, `Busy.qml`, `InfoRows.qml`, `LayoutShot.qml` | Small building blocks |
+| `Lazy.qml` | Builds a full screen the first time it is opened |
+| `round.frag`, `round.frag.qsb` | The shader `RoundImage.qml` draws with, and its compiled form (the command is in the file) |
 
 The files cut out of `Main.qml` (`PlayerControls`, `TrackMenu`, `Splash`, `DetailsFull`) are given the window's root item as `app` when `Main.qml` makes them (`app: root`), and use `app.fs`, `app.th` and so on where `Main.qml` used `root.fs`. They keep the same `id` in `Main.qml` (`hud`, `trackMenu`, ...), so the rest of the window talks to them as before.
 

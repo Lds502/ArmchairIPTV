@@ -6,7 +6,7 @@
 # The build folder defaults to ./build (the one with the `armchairiptv` program in it), the output folder to the one above the source.
 # Run it on the computer you built on, after:   cmake -S . -B build -DARMCHAIR_APP=ON && cmake --build build -j --target armchairiptv
 #
-# What goes in the AppImage (default, "full"): the program, the qml folder, Qt (including the Wayland plugin), pcre2 and zlib, and now also libmpv
+# What goes in the AppImage (default, "full"): the program, Qt (including the Wayland plugin), pcre2 and zlib, and now also libmpv
 # with ffmpeg and everything else libmpv needs (libplacebo, libass, codecs ...). The computer it runs on no longer needs mpv installed.
 # What stays out, on purpose, as in every AppImage with video: the graphics stack and drivers (OpenGL/EGL, Vulkan, libdrm, NVIDIA, Mesa) and the
 # sound servers' libraries (PulseAudio, PipeWire, ALSA, JACK). They have to match the computer's own drivers and servers. The VA-API library (libva) IS packed: the bundled ffmpeg needs a recent one (2.21+), and a newer libva loads the computer's older video drivers fine (AppRun points it at the drivers).
@@ -23,7 +23,6 @@ bin="$build/armchairiptv"
 icon="$here/icons/armchairiptv-256.png"
 
 [ -x "$bin" ] || { echo "No program at $bin. Build it first:"; echo "  cmake -S . -B build -DARMCHAIR_APP=ON && cmake --build build -j --target armchairiptv"; exit 1; }
-[ -f "$src/qml/Main.qml" ] || { echo "No qml folder at $src/qml"; exit 1; }
 [ -f "$icon" ] || { echo "No icon at $icon"; exit 1; }
 command -v curl >/dev/null || { echo "curl is needed"; exit 1; }
 qmake="${QMAKE:-$(command -v qmake6 || command -v qmake-qt6 || command -v qmake || true)}"
@@ -48,7 +47,6 @@ mkdir -p "$app/usr/bin" "$app/usr/share/applications"
 echo "== the app"
 install -m755 "$bin" "$app/usr/bin/armchairiptv"
 cp -r "$src/fonts" "$app/usr/bin/fonts"            # the subtitle font (Open Sans), found next to the program
-cp -r "$src/qml" "$app/usr/bin/qml"              # the program looks for a qml folder next to itself
 cat > "$work/armchairiptv.desktop" <<'R'
 [Desktop Entry]
 Type=Application

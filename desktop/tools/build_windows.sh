@@ -31,7 +31,6 @@ echo "== 3/4  pack"
 out="dist/ArmchairIPTV"
 rm -rf "$out"; mkdir -p "$out"
 cp "$exe" "$out/"
-cp -r qml "$out/qml"
 cp -r fonts "$out/fonts"                       # the subtitle font (Open Sans), found next to the program
 chmod -R u+rwX "$out"
 

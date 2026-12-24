@@ -565,14 +565,11 @@ private:
         command_rc(m, {"keybind", key, cmd});
     }  // a key name this mpv lacks is harmless
 
-    // The fonts folder next to the program (Windows and AppImage), the installed copy, or the source folder; "" if none.
+    // The fonts folder next to the program (Windows and AppImage), or the installed copy; "" if none.
     static std::string bundled_fonts_dir() {
         std::filesystem::path here = QCoreApplication::applicationDirPath().toStdString();
         std::vector<std::filesystem::path> tries = {here / "fonts", here / ".." / "share" / "armchairiptv" / "fonts",
                                                     here / ".." / "fonts"};
-#ifdef ARMCHAIR_QML_DIR
-        tries.push_back(std::filesystem::path(ARMCHAIR_QML_DIR) / ".." / "fonts");
-#endif
         std::error_code ec;
         for (const auto& t : tries)
             if (std::filesystem::exists(t / "OpenSans-Regular.ttf", ec)) return std::filesystem::weakly_canonical(t, ec).string();

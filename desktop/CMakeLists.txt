@@ -171,9 +171,15 @@ if(ARMCHAIR_APP)
     add_test(NAME http COMMAND test_http)
   endif()
   target_compile_options(armchairiptv PRIVATE -Wall -Wextra -Wno-unused-parameter)
-  # where Main.qml is when nothing else says: the qml folder of the source
-  target_compile_definitions(armchairiptv PRIVATE ARMCHAIR_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
-  # copy the screens next to the program
-  add_custom_command(TARGET armchairiptv POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/qml $<TARGET_FILE_DIR:armchairiptv>/qml
-                     COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/fonts $<TARGET_FILE_DIR:armchairiptv>/fonts)
+  # The screens go into the program. The URI is not "Armchair": main.cpp registers MpvVideo under that one.
+  file(GLOB ARMCHAIR_SCREENS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS qml/*.qml)
+  foreach(f IN LISTS ARMCHAIR_SCREENS ITEMS qml/round.frag.qsb)
+    get_filename_component(name ${f} NAME)
+    set_source_files_properties(${f} PROPERTIES QT_RESOURCE_ALIAS ${name})
+  endforeach()
+  # Bindings turned into C++ cut a text size of 17.6 to 17, where the QML engine rounds it to 18.
+  set_target_properties(armchairiptv PROPERTIES QT_QMLCACHEGEN_ARGUMENTS "--only-bytecode")
+  qt_add_qml_module(armchairiptv URI ArmchairScreens VERSION 1.0 RESOURCE_PREFIX /
+                    QML_FILES ${ARMCHAIR_SCREENS} RESOURCES qml/round.frag.qsb)
+  add_custom_command(TARGET armchairiptv POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/fonts $<TARGET_FILE_DIR:armchairiptv>/fonts)
 endif()

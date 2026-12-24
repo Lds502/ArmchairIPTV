@@ -2,11 +2,9 @@
 // NOT COMPILED OR TESTED YET: it needs Qt 6 and libmpv 2 and is built on the target machine.
 #include <QCommandLineParser>
 #include <QDir>
-#include <QFile>
 #include "../qt/ui_sounds.h"
 #include <QFont>
 #include <QFontDatabase>
-#include <QStringList>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -39,19 +37,11 @@ static std::string env_or(const char* name, const std::string& dflt) {
     return v && *v ? v : dflt;
 }
 
-// Where the screens (Main.qml and the others) are: ARMCHAIR_QML, a qml folder next to the program, the installed copy, or the
-// source folder.
-static QString find_qml_dir() {
-    QStringList tries;
-    if (const char* e = std::getenv("ARMCHAIR_QML")) tries << QString::fromUtf8(e);
-    QString here = QCoreApplication::applicationDirPath();
-    tries << here + "/qml" << here + "/../share/armchairiptv/qml" << here + "/../qml";
-#ifdef ARMCHAIR_QML_DIR
-    tries << QStringLiteral(ARMCHAIR_QML_DIR);
-#endif
-    for (const auto& t : tries)
-        if (QFile::exists(t + "/Main.qml")) return QDir(t).absolutePath();
-    return {};
+// The first screen: built into the program, or read from the folder ARMCHAIR_QML names (to try a change without building).
+static QUrl main_qml() {
+    std::string dir = env_or("ARMCHAIR_QML", "");
+    if (dir.empty()) return QUrl(QStringLiteral("qrc:/ArmchairScreens/Main.qml"));
+    return QUrl::fromLocalFile(QDir(QString::fromStdString(dir)).absoluteFilePath("Main.qml"));
 }
 
 static Backend* g_backend = nullptr;
@@ -214,13 +204,9 @@ int main(int argc, char** argv) {
     ctx->setContextProperty("itemModel", &backend.items);
     ctx->setContextProperty("startFullscreen", !windowed);
     ctx->setContextProperty("debugUi", arm::diagnostics());
-    QString qml = find_qml_dir();
-    if (qml.isEmpty()) {
-        std::fputs("Can't find the screens (Main.qml). Put the qml folder next to the program, or set ARMCHAIR_QML.\n", stderr);
-        return 1;
-    }
-    log_line("screens loaded from " + ss(qml));
-    engine.load(QUrl::fromLocalFile(qml + "/Main.qml"));
+    const QUrl screens = main_qml();
+    log_line("screens loaded from " + ss(screens.toString()));
+    engine.load(screens);
     if (engine.rootObjects().isEmpty()) {
         mpv_video_state().mark(false);
         return 1;
