@@ -193,7 +193,7 @@ class TimeShift(private val upstream: String, private val windowMs: Long, privat
     private fun acceptLoop() {
         while (running) {
             val c = try { server.accept() } catch (_: Exception) { return }
-            try { pool.execute { handle(c) } } catch (_: Exception) { try { c.close() } catch (_: Exception) {} }
+            try { pool.execute { try { handle(c) } catch (e: Exception) { if (running) Log.w("Armchair", "timeshift answer: ${e.message}") } } } catch (_: Exception) { try { c.close() } catch (_: Exception) {} }
         }
     }
 

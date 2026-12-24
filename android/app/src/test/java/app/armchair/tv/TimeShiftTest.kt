@@ -69,4 +69,22 @@ class TimeShiftTest {
         assertTrue("parts left behind", !dir.exists())
         server.close()
     }
+
+    @Test(timeout = 20_000) fun stoppingWhileThePlayerWaitsForTheFirstPartsIsNotACrash() {
+        val silent = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))      // takes the request and never answers it
+        val crash = java.util.concurrent.atomic.AtomicReference<Throwable>()
+        val before = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, e -> crash.set(e) }
+        try {
+            val t = TimeShift("http://127.0.0.1:${silent.localPort}/a.m3u8", 60_000L, File(System.getProperty("java.io.tmpdir"), "shift-test-" + System.nanoTime())).start()
+            java.net.Socket("127.0.0.1", java.net.URI(t.url).port).use { player ->
+                player.getOutputStream().write("GET /live.m3u8 HTTP/1.1\r\n\r\n".toByteArray())
+                Thread.sleep(600)
+                t.stop()
+                try { player.getInputStream().read() } catch (_: java.io.IOException) { }
+                Thread.sleep(200)
+            }
+        } finally { Thread.setDefaultUncaughtExceptionHandler(before); silent.close() }
+        assertEquals(null, crash.get())
+    }
 }
