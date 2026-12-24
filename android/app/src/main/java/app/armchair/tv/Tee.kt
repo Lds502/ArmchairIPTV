@@ -4,6 +4,7 @@ import androidx.media3.datasource.DataSink
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TeeDataSource
+import kotlin.concurrent.withLock
 
 /**
  * Where a player's downloaded bytes can be copied to a recording file. A recording made this way is the very stream being watched, over the
@@ -11,12 +12,8 @@ import androidx.media3.datasource.TeeDataSource
  * the recording is where the viewer is, not ahead of it.
  */
 class RecTap {
-    @Volatile var out: java.io.OutputStream? = null
-    @Volatile var bytes = 0L
-    /** True from the moment a recording starts until its first bytes are written (they are lined up on a transport-stream packet). */
-    @Volatile var fresh = false
-    /** Holds back a recording's first bytes until a key frame (see [KeyframeStart]); null once the file is under way. */
-    var kf: KeyframeStart? = null
+    /** Where the bytes of a recording go; null while nothing records. */
+    @Volatile var out: ByteQueue? = null
     val lock = Any()
     /** How much of the most recent download to keep (0 = none). The player downloads well ahead of the picture, so a recording started now
      *  begins with what was downloaded a little before, to start where the viewer is. */
@@ -25,36 +22,104 @@ class RecTap {
     @Volatile var disk: DiskRing? = null
     private val ring = java.util.ArrayDeque<ByteArray>()
     private var ringBytes = 0
-    fun remember(b: ByteArray, off: Int, len: Int) {
+    /** Takes what the player has just downloaded: for the recording, or kept for one to start from. */
+    fun receive(b: ByteArray, off: Int, len: Int) {
+        val q = synchronized(lock) { out.also { if (it == null) remember(b, off, len) } }
+        q?.put(b.copyOfRange(off, off + len))
+    }
+    private fun remember(b: ByteArray, off: Int, len: Int) {
         disk?.let { it.add(b, off, len); return }
         if (keep <= 0) return
-        synchronized(lock) {
-            ring.add(b.copyOfRange(off, off + len)); ringBytes += len
-            while (ringBytes > keep && ring.size > 1) ringBytes -= ring.removeFirst().size
-        }
-    }
-    /** The last [n] bytes remembered, from a whole transport-stream packet; call with [lock] held. */
-    fun recent(n: Long): ByteArray {
-        if (n <= 0 || ringBytes == 0) return ByteArray(0)
-        val want = minOf(n, ringBytes.toLong()).toInt()
-        val all = java.io.ByteArrayOutputStream(ringBytes)
-        for (c in ring) all.write(c, 0, c.size)
-        val a = all.toByteArray()
-        var from = a.size - want
-        for (i in from until minOf(from + 188, a.size)) {
-            if (a[i].toInt() == 0x47 && (i + 188 >= a.size || a[i + 188].toInt() == 0x47)) { from = i; break }
-        }
-        return a.copyOfRange(from, a.size)
+        ring.add(b.copyOfRange(off, off + len)); ringBytes += len
+        while (ringBytes > keep && ring.size > 1) ringBytes -= ring.removeFirst().size
     }
     /** How many bytes of recent download are held, from memory or disk. */
     fun held(): Long = disk?.size() ?: synchronized(lock) { ringBytes.toLong() }
-    /** Hands the last [want] bytes held, from a whole packet on, to [emit] in pieces; returns how many. */
-    fun stream(want: Long, emit: (ByteArray, Int, Int) -> Unit): Long {
-        disk?.let { return it.stream(want, emit) }
-        val a = recent(want); if (a.isNotEmpty()) emit(a, 0, a.size); return a.size.toLong()
+    /** The last [want] bytes held, to be read later and without [lock]: what is downloaded or let go of meanwhile does not change them. */
+    fun last(want: Long): HeldBytes {
+        disk?.let { return it.last(want) }
+        val chunks = synchronized(lock) { ring.toList() }
+        return HeldBytes(chunks.sumOf { it.size.toLong() } - want, chunks.map { java.io.ByteArrayInputStream(it) })
     }
-    fun close() { disk?.close(); disk = null; forget() }
+    fun close() { out?.close(); disk?.close(); disk = null; forget() }
     fun forget() { synchronized(lock) { ring.clear(); ringBytes = 0 } }
+}
+
+/** The first whole transport-stream packet among the first bytes of a piece, or its start when none shows. */
+private fun packetStart(b: ByteArray, len: Int): Int {
+    for (i in 0 until minOf(TSP, len)) if (b[i].toInt() == 0x47 && (i + TSP >= len || b[i + TSP].toInt() == 0x47)) return i
+    return 0
+}
+
+/** Bytes held for a recording: [parts] one after another, without the first [skip]. */
+class HeldBytes(private val skip: Long, private val parts: List<java.io.InputStream>) {
+    /** Hands them to [emit] in pieces, from a whole packet on; returns how many. */
+    fun read(emit: (ByteArray, Int, Int) -> Unit): Long {
+        val all = java.io.SequenceInputStream(java.util.Collections.enumeration(parts))
+        try {
+            var left = skip
+            while (left > 0) { val n = all.skip(left); if (n > 0) left -= n else if (all.read() >= 0) left-- else return 0L }
+            val buf = ByteArray(256 * 1024)
+            var sent = 0L; var first = true
+            while (true) {
+                var n = 0
+                while (n < buf.size) { val k = all.read(buf, n, buf.size - n); if (k < 0) break; n += k }
+                if (n == 0) return sent
+                val o = if (first) packetStart(buf, n) else 0
+                first = false
+                emit(buf, o, n - o); sent += n - o
+            }
+        } finally { parts.forEach { it.close() } }
+    }
+}
+
+/** A recording's bytes on their way to its file. The player's download puts them in and goes on at once, however slow the disk; it only waits when [cap] bytes are already waiting. */
+class ByteQueue(private val cap: Long = 8L * 1024 * 1024) {
+    private val lock = java.util.concurrent.locks.ReentrantLock()
+    private val change = lock.newCondition()
+    private val q = java.util.ArrayDeque<ByteArray>()
+    private var held = 0L
+    private var closed = false
+    fun put(b: ByteArray): Unit = lock.withLock {
+        try { while (held >= cap && !closed) change.await() }
+        catch (_: InterruptedException) { Thread.currentThread().interrupt() }      // the player lets go of this download: what it read still belongs in the file
+        if (!closed) { q.add(b); held += b.size; change.signalAll() }
+    }
+    /** The next bytes, waiting for them; null once closed and empty. */
+    fun take(): ByteArray? = lock.withLock {
+        while (q.isEmpty() && !closed) change.await()
+        q.poll()?.also { held -= it.size; change.signalAll() }
+    }
+    /** Nothing more goes in; what is in it can still be taken out. */
+    fun close(): Unit = lock.withLock { closed = true; change.signalAll() }
+}
+
+/**
+ * Writes a recording of what [tap] receives into [o] until [q] is closed. It begins with the last [lead] bytes held (downloaded, still to be shown),
+ * and up to [extra] before them to find the key frame the picture is on.
+ */
+fun writeTap(tap: RecTap, q: ByteQueue, lead: Long, extra: Long, o: java.io.OutputStream, onBytes: (Long) -> Unit) {
+    try {
+        val have: Long; val held: HeldBytes
+        synchronized(tap.lock) { have = minOf(lead + extra, tap.held()); held = tap.last(have); tap.out = q }
+        val k = KeyframeStart(if (have <= 0L) -1 else maxOf(0L, have - lead).toInt())
+        var total = 0L
+        fun put(b: ByteArray, off: Int, len: Int) {
+            if (k.done) { o.write(b, off, len); total += len } else { val r = k.feed(b, off, len); o.write(r); total += r.size }
+            onBytes(total)
+        }
+        var fresh = held.read(::put) == 0L
+        while (true) {
+            val b = q.take() ?: break
+            val at = if (fresh) packetStart(b, b.size) else 0
+            fresh = false
+            put(b, at, b.size - at)
+        }
+        val rest = k.flush(); o.write(rest); onBytes(total + rest.size)
+    } finally {
+        q.close()
+        synchronized(tap.lock) { if (tap.out === q) tap.out = null }
+    }
 }
 
 /** Gives [tap] somewhere to keep recent download for a recording to start from: memory on a normal box, a few files on a small one (which has no
@@ -93,28 +158,12 @@ class DiskRing(private val dir: java.io.File, private val cap: Long) {
         } catch (_: Exception) { dead = true }
     }
 
-    @Synchronized fun stream(want: Long, emit: (ByteArray, Int, Int) -> Unit): Long {
-        if (dead || total == 0L) return 0L
-        try { cur?.flush() } catch (_: Exception) { return 0L }
-        var skip = (total - minOf(want, total))
-        var sent = 0L; var first = true
-        val buf = ByteArray(256 * 1024)
-        for (p in parts) {
-            if (skip >= p.n) { skip -= p.n; continue }
-            java.io.FileInputStream(p.f).use { i ->
-                if (skip > 0) { i.skip(skip); skip = 0 }
-                while (true) {
-                    val n = i.read(buf); if (n <= 0) break
-                    var o = 0
-                    if (first) {          // start on a whole packet
-                        first = false
-                        for (k in 0 until minOf(188, n)) if (buf[k].toInt() == 0x47 && (k + 188 >= n || buf[k + 188].toInt() == 0x47)) { o = k; break }
-                    }
-                    emit(buf, o, n - o); sent += n - o
-                }
-            }
-        }
-        return sent
+    @Synchronized fun last(want: Long): HeldBytes {
+        if (dead || total == 0L || want <= 0L) return HeldBytes(0L, emptyList())
+        try { cur?.flush() } catch (_: Exception) { return HeldBytes(0L, emptyList()) }
+        var skip = total - want
+        val from = parts.dropWhile { p -> (skip >= p.n).also { if (it) skip -= p.n } }
+        return HeldBytes(skip, from.map { java.io.FileInputStream(it.f) })      // (open now: an open file can be read to its end even after it is deleted)
     }
 
     @Synchronized fun close() { dead = true; try { cur?.close() } catch (_: Exception) {}; cur = null; try { dir.deleteRecursively() } catch (_: Exception) {} }
@@ -139,27 +188,7 @@ private class TapSink(private val tap: RecTap) : DataSink {
             if (atStart && buffer[offset].toInt().let { it == 0x23 || it == 0x3C || it == 0x7B }) media = false
         }
         if (!media) return
-        try {
-            synchronized(tap.lock) {
-                val o = tap.out
-                if (o == null) { tap.remember(buffer, offset, length); return }      // not recording: kept for a recording to start from
-                var off = offset; var len = length
-                if (tap.fresh) {
-                    // recording began part-way through a packet: start on the next packet so the file opens cleanly
-                    tap.fresh = false
-                    for (i in 0 until minOf(188, length)) {
-                        if (buffer[offset + i].toInt() == 0x47 && (offset + i + 188 >= offset + length || buffer[offset + i + 188].toInt() == 0x47)) { off = offset + i; len = length - i; break }
-                    }
-                }
-                val k = tap.kf
-                if (k == null) { o.write(buffer, off, len); tap.bytes += len }
-                else {
-                    val r = k.feed(buffer, off, len)
-                    if (k.done) tap.kf = null
-                    if (r.isNotEmpty()) { o.write(r); tap.bytes += r.size }
-                }
-            }
-        } catch (_: Exception) { tap.out = null }
+        tap.receive(buffer, offset, length)
     }
     override fun close() { media = false }
 }

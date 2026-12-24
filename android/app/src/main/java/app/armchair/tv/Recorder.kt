@@ -79,42 +79,28 @@ object Recorder {
         }
     }
 
-    /** Copies what the full-screen player downloads into [out] until cancelled, [limitMin] minutes pass, or the player moves to something else. */
-    suspend fun tee(pb: Playback, out: File, limitMin: Int, onBytes: (Long) -> Unit) {
-        val tap = pb.tap; val p = pb.player
+    /** Copies what the full-screen player downloads into [out] until cancelled, [limitMin] minutes pass, or the player moves to something else.
+     *  Called on the main thread, where a player may be asked; the file is written on another. */
+    suspend fun tee(pb: Playback, out: File, limitMin: Int, onBytes: (Long) -> Unit) = coroutineScope {
+        val p = pb.player
         val uri0 = p.currentMediaItem?.localConfiguration?.uri
         val end = if (limitMin > 0) System.currentTimeMillis() + limitMin * 60_000L else Long.MAX_VALUE
-        val o = java.io.BufferedOutputStream(java.io.FileOutputStream(out), 256 * 1024)
         // The player has downloaded ahead of the picture: begin with the part of that already downloaded which is still to be shown.
         val vf = p.videoFormat
         val rate = (if ((vf?.averageBitrate ?: -1) > 0) vf!!.averageBitrate else if ((vf?.bitrate ?: -1) > 0) vf!!.bitrate else 6_000_000) + 192_000
         val lead = (p.totalBufferedDuration / 1000.0 * rate / 8).toLong()
         val extra = 6L * rate / 8       // a few seconds before it too, to find the key frame the picture is on
-        synchronized(tap.lock) {
-            val have = minOf(lead + extra, tap.held())
-            val k = KeyframeStart(if (have <= 0L) -1 else maxOf(0L, have - lead).toInt())
-            tap.kf = k; tap.bytes = 0L
-            val sent = tap.stream(have) { b, off, len ->
-                val r = k.feed(b, off, len)
-                if (r.isNotEmpty()) { o.write(r); tap.bytes += r.size }
-            }
-            tap.fresh = sent == 0L
-            if (k.done) tap.kf = null
-            tap.out = o
+        val q = ByteQueue()
+        val bytes = java.util.concurrent.atomic.AtomicLong()
+        val writer = launch(Dispatchers.IO) {
+            java.io.BufferedOutputStream(java.io.FileOutputStream(out), 256 * 1024).use { o -> writeTap(pb.tap, q, lead, extra, o) { bytes.set(it) } }
         }
         try {
-            while (currentCoroutineContext().isActive && System.currentTimeMillis() < end) {
-                delay(500); onBytes(tap.bytes)
-                if (tap.out == null || p.currentMediaItem?.localConfiguration?.uri != uri0) break      // the player went to another channel, or was let go
+            while (writer.isActive && System.currentTimeMillis() < end) {
+                delay(500); onBytes(bytes.get())
+                if (p.currentMediaItem?.localConfiguration?.uri != uri0) break      // the player went to another channel
             }
-        } finally {
-            synchronized(tap.lock) {
-                tap.out = null
-                try { tap.kf?.flush()?.let { if (it.isNotEmpty()) o.write(it) } } catch (_: Exception) {}
-                tap.kf = null
-                try { o.flush(); o.close() } catch (_: Exception) {}
-            }
-        }
+        } finally { q.close() }      // what is still waiting is written before this returns
     }
 
     /** Copies the stream into [out] until cancelled or [limitMin] minutes pass. */

@@ -242,7 +242,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---- recording
-    class ActiveRec(val name: String, val file: java.io.File, val job: kotlinx.coroutines.Job, val started: Long = System.currentTimeMillis())
+    class ActiveRec(val name: String, val started: Long = System.currentTimeMillis()) {
+        lateinit var job: Job
+        /** Null for a moment, while the folder is looked up. */
+        @Volatile var file: java.io.File? = null
+    }
     val recording = mutableStateMapOf<String, ActiveRec>()
     var recFiles by mutableStateOf<List<java.io.File>>(emptyList())
     var recIdx by mutableIntStateOf(0)
@@ -287,20 +291,28 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun toggleRecord(c: Channel) {
         recording[c.id]?.let { it.job.cancel(); return }
         val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmm", java.util.Locale.US).format(java.util.Date())
-        val f = java.io.File(Recorder.dir(this), c.name.replace(Regex("[^A-Za-z0-9]+"), "_").trim('_') + "__" + stamp + ".ts")
+        val name = c.name.replace(Regex("[^A-Za-z0-9]+"), "_").trim('_') + "__" + stamp + ".ts"
         val limit = ui("reclimit", "off").toIntOrNull() ?: 0
         // The channel on screen is recorded from the stream the player is already reading (one connection, and the recording is where the viewer is).
         // Any other channel has a connection of its own.
         val onScreen = playback?.takeIf { playing?.id == c.id }
         val pbk = onScreen?.takeIf { it.canTee() }
         val shift = onScreen?.shift()      // rewind is on: the player plays from the copy the app keeps, and the recording reads that
-        val job = viewModelScope.launch {
-            try { if (pbk != null) Recorder.tee(pbk, f, limit) { recBytes = it } else if (shift != null) Recorder.fromShift(onScreen!!, shift, f, limit) { recBytes = it } else Recorder.run(this@AppModel, c, f, limit) { recBytes = it } }
+        val rec = ActiveRec(c.name)
+        rec.job = viewModelScope.launch {
+            try {
+                val f = withContext(Dispatchers.IO) { java.io.File(Recorder.dir(this@AppModel), name) }
+                rec.file = f
+                if (pbk != null) Recorder.tee(pbk, f, limit) { recBytes = it } else if (shift != null) Recorder.fromShift(onScreen!!, shift, f, limit) { recBytes = it } else Recorder.run(this@AppModel, c, f, limit) { recBytes = it }
+            }
             catch (e: kotlinx.coroutines.CancellationException) { }
             catch (e: Exception) { android.util.Log.w("Rec", "failed: ${e.message}"); recNote = "Recording failed: ${e.message}" }
-            finally { recording.remove(c.id); if (f.exists() && f.length() < 1024) f.delete(); refreshRecs() }
+            finally {
+                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { rec.file?.let { if (it.exists() && it.length() < 1024) it.delete() } }
+                recording.remove(c.id); refreshRecs()
+            }
         }
-        recording[c.id] = ActiveRec(c.name, f, job); recNote = ""
+        recording[c.id] = rec; recNote = ""
         viewModelScope.launch { kotlinx.coroutines.delay(1500); refreshRecs() }
     }
     fun deleteRec(f: java.io.File) { if (recording.values.any { it.file == f }) return; f.delete(); refreshRecs() }
