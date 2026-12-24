@@ -22,6 +22,24 @@ class LatestTest {
         assertEquals("new", shown)
     }
 
+    @Test fun aDownloadCutShortIsNotAnError() = runBlocking {
+        val log = java.util.Collections.synchronizedList(ArrayList<String>()); val latest = Latest(); val reading = CompletableDeferred<Unit>()
+        coroutineScope {
+            latest.start(this) {
+                try { download { reading.complete(Unit); try { Thread.sleep(10_000) } catch (_: InterruptedException) { throw java.io.InterruptedIOException("interrupted") } } }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: Exception) { log += "error shown: ${e.message}" }
+            }
+            reading.await(); latest.cancel()
+        }
+        assertEquals(emptyList<String>(), log)
+    }
+
+    @Test fun aDownloadThatFailsIsAnError() = runBlocking {
+        val e = runCatching { download { throw java.io.IOException("HTTP 500") } }.exceptionOrNull()
+        assertEquals("HTTP 500", e?.message)
+    }
+
     @Test fun aRunningJobCanBecomeTheLatest() = runBlocking {
         val log = ArrayList<String>(); val hold = CompletableDeferred<Unit>(); val latest = Latest()
         coroutineScope {

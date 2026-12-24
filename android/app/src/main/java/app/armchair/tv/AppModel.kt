@@ -468,7 +468,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         var last: Exception? = null
         for (attempt in 1..2) {
             try {
-                val pl = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+                val pl = download {
                     when (s.kind) {
                         "xtream" -> Xtream.live(s.server, s.user, s.pass)
                         "stalker" -> Stalker.load(s.server, s.user)
@@ -1016,7 +1016,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 // let the first screens draw before the heavy guide parse starts, and keep it off the UI's CPU share
                 if (!force && !hold) kotlinx.coroutines.delay(if (EpgLoader.hasSavedIndex(getApplication())) 700L else 2500L)   // a saved index loads in a second, so there is little to wait out
                 val chs = channels
-                val idx = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+                val idx = download {
                     val t = Thread.currentThread(); val old = t.priority
                     t.priority = Thread.MIN_PRIORITY
                     try { EpgLoader.load(getApplication(), url, chs, force, guideHours * 3_600_000L) } finally { t.priority = old }
@@ -1387,7 +1387,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
     /** Reads the whole list from the provider, and keeps it (packed small in memory, and in a file for the next start). */
     private suspend fun vodFetch(l: Login, kind: String): VodCompact {
-        val c = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+        val c = download {
             // a background job: the keyboard and the lists come first on a small box
             val tp = Thread.currentThread(); val was = tp.priority
             try {
