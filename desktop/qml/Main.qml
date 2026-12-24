@@ -818,8 +818,8 @@ Window {
         case 2: backend.setSection("tv"); setGuideFull(true); resetGuide(); level = 0; break
         case 3: setGuideFull(false); backend.setSection("movies"); level = 1; break
         case 4: setGuideFull(false); backend.setSection("shows"); level = 1; break
-        case 5: library.open("recordings"); break
-        case 6: settings.open(); break
+        case 5: library.get().open("recordings"); break
+        case 6: settings.get().open(); break
         }
     }
 
@@ -873,7 +873,7 @@ Window {
                 nav.forceActiveFocus()
             }
             if (movieInfo.visible) movieInfo.close()      // started from the film's page (a trailer, or Play after the question): the video is the screen now
-            if (!backend.current.vod) { episodes.comeBack = false; library.comeBack = false }       // a channel is not an episode: no list to go back to
+            if (!backend.current.vod) { episodes.comeBack = false; if (library.item) library.item.comeBack = false }       // a channel is not an episode: no list to go back to
             if (backend.embedded) {
                 if (episodes.visible) {                  // the video is the screen now; the list comes back when it ends
                     episodes.backSeason = episodes.season
@@ -887,12 +887,12 @@ Window {
         }
         function onSetupNeeded(message) {
             root.booted = true
-            playlists.visible = false
-            setup.open(true, message)
+            if (playlists.item) playlists.item.visible = false
+            setup.get().open(true, message)
         }
         function onSetupResult(ok, message) {
-            if (ok) { playlists.visible = false; setup.close() }
-            else setup.fail(message)
+            if (ok) { if (playlists.item) playlists.item.visible = false; if (setup.item) setup.item.close() }
+            else setup.get().fail(message)
         }
         function onEpisodesReady(title, list) { episodes.show(title, list) }
     }
@@ -969,7 +969,7 @@ Window {
         videoHost.animate = true; animTimer.restart()
         if (!full && backend.embedded && backend.vodPlaying && !backend.current.catchup) backend.stopPlayback()   // a film never plays on behind the menus (a catch-up does: it carries on in the preview)
         previewFocus = false
-        if (!full && library.comeBack) library.reopen()          // out of a recording: back to the list it started from
+        if (!full && library.item && library.item.comeBack) library.item.reopen()          // out of a recording: back to the list it started from
         if (!full && episodes.comeBack) episodes.reopen()        // out of an episode: back to the list it started from
         if (!full && search.back && !episodes.visible) search.resume()
     }
@@ -1024,7 +1024,7 @@ Window {
             var back = k === Qt.Key_Escape || k === Qt.Key_Back
             e.accepted = true
             if (k === Qt.Key_F2) {
-                playlists.open()
+                playlists.get().open()
             } else if (root.subFocus) {                 // a group's categories, one list
                 var n = groupView.kids.length
                 if (up) root.subIdx = root.subIdx <= 0 ? n - 1 : root.subIdx - 1
@@ -1169,7 +1169,7 @@ Window {
         }
         else if (e.key === Qt.Key_F) { if (i >= 0) backend.toggleFavourite(i) }
         else if (e.key === Qt.Key_Menu || e.key === Qt.Key_ContextMenu) { if (i >= 0) chanMenu.open(i, epg.currentItem ? epg.currentItem.rowName : "") }
-        else if (e.key === Qt.Key_M) favourites.open()
+        else if (e.key === Qt.Key_M) favourites.get().open()
         else if (e.key === Qt.Key_L) { stopPreview(); backend.playLast() }
         else if (e.key === Qt.Key_Guide || e.key === Qt.Key_E) setGuideFull(!guideFull)
         else if (back) leaveGuide()
@@ -3420,16 +3420,18 @@ Window {
     }
 
     // ---- settings ---------------------------------------------------------
-    SettingsScreen {
+    Lazy {
         id: settings
-        FadeIn { active: root.motion }
-        th: root.th
-        fs: root.fs
-        pad: root.menuPad
-        cr: root.cr
         z: 75
-        onPlaylistsRequested: playlists.open()
-        onFavouritesRequested: favourites.open()
+        sourceComponent: SettingsScreen {
+            FadeIn { active: root.motion }
+            th: root.th
+            fs: root.fs
+            pad: root.menuPad
+            cr: root.cr
+            onPlaylistsRequested: playlists.get().open()
+            onFavouritesRequested: favourites.get().open()
+        }
     }
 
     Text {
@@ -3439,7 +3441,7 @@ Window {
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.Wrap
         visible: root.booted && backend.playlists.length === 0
-                 && !setup.visible && !playlists.visible
+                 && !setup.shown && !playlists.shown
         text: "No playlist yet.\nPress F2, or open Settings \u2192 Playlists, to add one."
         font.pixelSize: root.fs * 1.5
         color: root.th.muted
@@ -3500,44 +3502,50 @@ Window {
         onClosed: { if (movieInfo.visible) movieInfo.forceActiveFocus(); else if (episodes.visible) episodes.forceActiveFocus(); else if (movieInfo.fromSearch && search.visible) search.forceActiveFocus(); else nav.forceActiveFocus() }
     }
 
-    LibraryScreen {
+    Lazy {
         id: library
-        FadeIn { active: root.motion }
-        th: root.th
-        fs: root.fs
-        cr: root.cr
         z: 80
-        onClosed: nav.forceActiveFocus()
-        onPlayed: { library.backCur = library.cur; library.comeBack = true; root.full = true; root.showHud() }
-    }
-
-    FavouritesScreen {
-        id: favourites
-        FadeIn { active: root.motion }
-        th: root.th
-        fs: root.fs
-        pad: root.menuPad
-        cr: root.cr
-        z: 79
-        onClosed: {
-            if (settings.visible) settings.forceActiveFocus()
-            else nav.forceActiveFocus()
+        sourceComponent: LibraryScreen {
+            FadeIn { active: root.motion }
+            th: root.th
+            fs: root.fs
+            cr: root.cr
+            onClosed: nav.forceActiveFocus()
+            onPlayed: { library.item.backCur = library.item.cur; library.item.comeBack = true; root.full = true; root.showHud() }
         }
     }
 
-    PlaylistsScreen {
+    Lazy {
+        id: favourites
+        z: 79
+        sourceComponent: FavouritesScreen {
+            FadeIn { active: root.motion }
+            th: root.th
+            fs: root.fs
+            pad: root.menuPad
+            cr: root.cr
+            onClosed: {
+                if (settings.shown) settings.item.forceActiveFocus()
+                else nav.forceActiveFocus()
+            }
+        }
+    }
+
+    Lazy {
         id: playlists
-        FadeIn { active: root.motion }
-        th: root.th
-        fs: root.fs
-        pad: root.menuPad
-        cr: root.cr
         z: 80
-        onAddRequested: setup.open(false, "")
-        onEditRequested: (pid) => setup.openEdit(backend.playlistDetails(pid))
-        onClosed: {         // back to Settings when it was opened from there
-            if (settings.visible) settings.forceActiveFocus()
-            else nav.forceActiveFocus()
+        sourceComponent: PlaylistsScreen {
+            FadeIn { active: root.motion }
+            th: root.th
+            fs: root.fs
+            pad: root.menuPad
+            cr: root.cr
+            onAddRequested: setup.get().open(false, "")
+            onEditRequested: (pid) => setup.get().openEdit(backend.playlistDetails(pid))
+            onClosed: {         // back to Settings when it was opened from there
+                if (settings.shown) settings.item.forceActiveFocus()
+                else nav.forceActiveFocus()
+            }
         }
     }
 
@@ -3553,22 +3561,24 @@ Window {
         onActiveChanged: if (!active) nav.forceActiveFocus()
     }
 
-    SetupForm {
+    Lazy {
         id: setup
-        FadeIn { active: root.motion }
-        th: root.th
-        fs: root.baseFs
-        cr: root.cr
         z: 100
-        kinds: backend.sourceKinds
-        refreshes: backend.refreshChoices
-        onSubmitted: (kind, server, user, password, name, mac, epg, refresh) =>
-                     backend.submitSource(kind, server, user, password, name, mac, epg, refresh)
-        onEdited: (pid, kind, server, user, password, name, mac, epg, refresh) =>
-                  backend.updateSource(pid, kind, server, user, password, name, mac, epg, refresh)
-        onClosed: {
-            if (playlists.visible) playlists.forceActiveFocus()
-            else nav.forceActiveFocus()
+        sourceComponent: SetupForm {
+            FadeIn { active: root.motion }
+            th: root.th
+            fs: root.baseFs
+            cr: root.cr
+            kinds: backend.sourceKinds
+            refreshes: backend.refreshChoices
+            onSubmitted: (kind, server, user, password, name, mac, epg, refresh) =>
+                         backend.submitSource(kind, server, user, password, name, mac, epg, refresh)
+            onEdited: (pid, kind, server, user, password, name, mac, epg, refresh) =>
+                      backend.updateSource(pid, kind, server, user, password, name, mac, epg, refresh)
+            onClosed: {
+                if (playlists.shown) playlists.item.forceActiveFocus()
+                else nav.forceActiveFocus()
+            }
         }
     }
 }
