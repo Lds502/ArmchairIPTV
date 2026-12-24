@@ -416,7 +416,7 @@ class Playback(ctx: Context, private val m: AppModel, val channel: Channel) {
         if (!holdForPicture) player.volume = 1f
         if (!parked) return
         parked = false
-        if (parkedAt != 0L) openCatchup(parkedAt) else if (ts != null) start() else goLive()
+        if (ts != null) start() else if (parkedAt != 0L) openCatchup(parkedAt) else goLive()      // (a recording still reads ts: catch-up would end it)
     }
 
     private fun start() {
