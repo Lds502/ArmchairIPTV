@@ -1,21 +1,113 @@
-// The HttpTransport the application uses: Qt Network, one blocking GET at a time on the calling (worker) thread.
+// The HttpTransport the application uses: Qt Network. The caller (a worker) waits; the request itself runs on one network thread,
+// so connections stay open and are used again.
 #pragma once
-#include <QEventLoop>
 #include <QAuthenticator>
 #include <QNetworkAccessManager>
 #include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QNetworkRequest>
-#include <QTimer>
+#include <QThread>
 #include <QUrl>
+#include <atomic>
+#include <condition_variable>
+#include <exception>
+#include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include "../core/http.h"
 
 namespace arm {
 
+// A request under way: the worker waits on it, the network thread fills it in.
+struct NetCall {
+    QByteArray body;
+    long long limit = 0;
+    AuthSpec auth;
+    bool capped = false, cancelled = false;  // capped: the caller asked for a limit and takes what came
+    HttpResponse response;
+    std::exception_ptr error;
+    std::mutex m;
+    std::condition_variable cv;
+    bool done = false;
+
+    void finish() {
+        std::lock_guard<std::mutex> g(m);
+        done = true;
+        cv.notify_all();
+    }
+    void wait() {
+        std::unique_lock<std::mutex> g(m);
+        cv.wait(g, [this] { return done; });
+    }
+};
+
+class NetThread {
+public:
+    // Never destroyed: a worker can still ask for it while the program ends.
+    static NetThread& get() {
+        static NetThread* t = new NetThread;
+        return *t;
+    }
+    // Runs f on the network thread; false once that thread has stopped.
+    bool run(std::function<void()> f) {
+        std::lock_guard<std::mutex> g(gate_);
+        return open_ && QMetaObject::invokeMethod(&home_, std::move(f), Qt::QueuedConnection);
+    }
+    // Ends every request under way and refuses later ones.
+    static void stop() {
+        NetThread& t = get();
+        {
+            std::lock_guard<std::mutex> g(t.gate_);
+            if (!t.open_) return;
+            t.open_ = false;
+            QMetaObject::invokeMethod(
+                &t.home_,
+                [&t] {
+                    t.abort(nullptr);
+                    t.thread_.quit();
+                },
+                Qt::QueuedConnection);
+        }
+        t.thread_.wait();
+    }
+
+    // On the network thread only: the requests under way, and ending those of one manager (null: all).
+    std::map<QNetworkReply*, NetCall*> calls;
+    void abort(const QNetworkAccessManager* of) {
+        std::vector<QNetworkReply*> ending;
+        for (auto& c : calls)
+            if (!of || c.first->manager() == of) ending.push_back(c.first);
+        for (QNetworkReply* r : ending) {
+            calls.at(r)->cancelled = true;
+            r->abort();
+        }
+    }
+
+private:
+    NetThread() {
+        home_.moveToThread(&thread_);
+        thread_.setObjectName("network");
+        thread_.start();
+    }
+    QThread thread_;
+    QObject home_;
+    std::mutex gate_;
+    bool open_ = true;
+};
+
 class QtHttp : public HttpTransport {
 public:
+    ~QtHttp() override {
+        NetThread::get().run([s = session_] { delete s->nam; });
+    }
+    void cancel() override {
+        session_->cancelled = true;
+        NetThread::get().run([s = session_] {
+            if (s->nam) NetThread::get().abort(s->nam);
+        });
+    }
+
     // What the Nerd page sets on a provider's connection (make_client calls this): the user agent, extra headers (a header
     // replaces one of the same name, whatever its case, as requests does) and a proxy address (socks5://host:port, or
     // http://host:port; user:pass@ allowed).
@@ -87,15 +179,6 @@ public:
             socks = socks_;
         }
 
-        // A manager belongs to the thread that made it: one per call keeps this safe from any worker.
-        // (A manager kept per thread, so connections were reused, crashed the application: do not bring it back without a long
-        // test.)
-        QNetworkAccessManager nam;
-        if (!ph.empty()) {
-            QNetworkProxy px(socks ? QNetworkProxy::Socks5Proxy : QNetworkProxy::HttpProxy, QString::fromStdString(ph),
-                             static_cast<quint16>(pport), QString::fromStdString(pu), QString::fromStdString(pp));
-            nam.setProxy(px);
-        }
         QNetworkRequest req(QUrl::fromEncoded(QByteArray::fromStdString(full)));
         req.setHeader(QNetworkRequest::UserAgentHeader, QString::fromStdString(ua));
         for (const auto& h : headers) req.setRawHeader(QByteArray::fromStdString(h.first), QByteArray::fromStdString(h.second));
@@ -108,46 +191,95 @@ public:
             req.setRawHeader(QByteArray::fromStdString(h.first), QByteArray::fromStdString(h.second));
         if (rq.auth.kind == "basic")
             req.setRawHeader("Authorization", "Basic " + QByteArray::fromStdString(rq.auth.user + ":" + rq.auth.pass).toBase64());
-        if (rq.auth.on())
-            QObject::connect(&nam, &QNetworkAccessManager::authenticationRequired, &nam, [&](QNetworkReply*, QAuthenticator* a) {
-                a->setUser(QString::fromStdString(rq.auth.user));
-                a->setPassword(QString::fromStdString(rq.auth.pass));
-            });
-        std::unique_ptr<QNetworkReply> reply;
+        if (req.hasRawHeader("Cookie")) {  // the caller's own cookie, not mixed with the ones the server set
+            req.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
+            req.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
+        }
+        QByteArray form;
         if (rq.method == "POST") {
             req.setHeader(QNetworkRequest::ContentTypeHeader, "application/x-www-form-urlencoded");
-            reply.reset(nam.post(req, QByteArray::fromStdString(form_encode(rq.form))));
-        } else
-            reply.reset(nam.get(req));
-        QEventLoop loop;
-        if (rq.on_data)
-            QObject::connect(reply.get(), &QNetworkReply::downloadProgress, &loop,
-                             [&](qint64 got, qint64 total) { rq.on_data(got, total > 0 ? total : 0); });
-        QByteArray acc;  // read as it comes; the transfer stops past the limit
-        const long long limit = rq.max_bytes > 0 ? rq.max_bytes : HttpRequest::MAX_BODY;
-        QObject::connect(reply.get(), &QNetworkReply::readyRead, &loop, [&] {
-            acc += reply->readAll();
-            if (acc.size() > limit) reply->abort();
-        });
-        QObject::connect(reply.get(), &QNetworkReply::finished, &loop, &QEventLoop::quit);
-        loop.exec();
+            form = QByteArray::fromStdString(form_encode(rq.form));
+        }
+        QNetworkProxy proxy(QNetworkProxy::DefaultProxy);
+        if (!ph.empty())
+            proxy = QNetworkProxy(socks ? QNetworkProxy::Socks5Proxy : QNetworkProxy::HttpProxy, QString::fromStdString(ph),
+                                  static_cast<quint16>(pport), QString::fromStdString(pu), QString::fromStdString(pp));
 
-        QVariant st = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute);
-        if (!st.isValid()) throw_failure(*reply);  // no HTTP reply at all
-        HttpResponse r;
-        r.status = st.toInt();
-        const QByteArray body = reply->isOpen() ? acc + reply->readAll() : acc;
-        if (rq.max_bytes == 0 && body.size() > limit) throw NetError("ContentTooLarge", "the reply is too large");
-        const bool cut_off = reply->error() != QNetworkReply::NoError && body.size() <= limit;
-        if (cut_off && r.status >= 200 && r.status < 300) throw_failure(*reply);
-        r.body.assign(body.constData(), static_cast<size_t>(body.size()));
-        r.content_type = reply->header(QNetworkRequest::ContentTypeHeader).toString().toStdString();
-        r.encoding = encoding_from_content_type(r.content_type);
-        r.headers["www-authenticate"] = QString::fromLatin1(reply->rawHeader("WWW-Authenticate")).toStdString();
-        return r;
+        NetCall call;
+        call.capped = rq.max_bytes > 0;
+        call.limit = call.capped ? rq.max_bytes : HttpRequest::MAX_BODY;
+        call.auth = rq.auth;
+        if (session_->cancelled || !NetThread::get().run([&] { start(*session_, call, rq, req, form, proxy); }))
+            throw NetError("Cancelled", "the connection is closed");
+        call.wait();
+        if (call.error) std::rethrow_exception(call.error);
+        return std::move(call.response);
     }
 
 private:
+    struct Session {
+        QNetworkAccessManager* nam = nullptr;  // made, used and deleted on the network thread
+        std::atomic<bool> cancelled{false};
+    };
+
+    static void start(Session& s, NetCall& call, const HttpRequest& rq, const QNetworkRequest& req, const QByteArray& form,
+                      const QNetworkProxy& proxy) {
+        if (s.cancelled) {
+            call.error = std::make_exception_ptr(NetError("Cancelled", "the connection is closed"));
+            call.finish();
+            return;
+        }
+        auto& calls = NetThread::get().calls;
+        if (!s.nam) {
+            s.nam = new QNetworkAccessManager;
+            QObject::connect(s.nam, &QNetworkAccessManager::authenticationRequired, s.nam,
+                             [&calls](QNetworkReply* reply, QAuthenticator* a) {
+                                 auto it = calls.find(reply);
+                                 if (it == calls.end() || !it->second->auth.on()) return;
+                                 a->setUser(QString::fromStdString(it->second->auth.user));
+                                 a->setPassword(QString::fromStdString(it->second->auth.pass));
+                             });
+        }
+        if (s.nam->proxy() != proxy) s.nam->setProxy(proxy);
+        QNetworkReply* reply = rq.method == "POST" ? s.nam->post(req, form) : s.nam->get(req);
+        calls[reply] = &call;
+        if (rq.on_data)
+            QObject::connect(reply, &QNetworkReply::downloadProgress, reply,
+                             [&rq](qint64 got, qint64 total) { rq.on_data(got, total > 0 ? total : 0); });
+        QObject::connect(reply, &QNetworkReply::readyRead, reply, [reply, &call] {
+            call.body += reply->readAll();
+            if (call.body.size() > call.limit) reply->abort();
+        });
+        QObject::connect(reply, &QNetworkReply::finished, reply, [reply, &call, &calls] {
+            calls.erase(reply);
+            reply->disconnect();
+            reply->deleteLater();
+            try {
+                call.response = response_of(*reply, call);
+            } catch (...) {
+                call.error = std::current_exception();
+            }
+            call.finish();
+        });
+    }
+
+    static HttpResponse response_of(QNetworkReply& reply, NetCall& call) {
+        if (call.cancelled) throw NetError("Cancelled", "the connection is closed");
+        const QVariant st = reply.attribute(QNetworkRequest::HttpStatusCodeAttribute);
+        if (!st.isValid()) throw_failure(reply);  // no HTTP reply at all
+        HttpResponse r;
+        r.status = st.toInt();
+        if (reply.isOpen()) call.body += reply.readAll();
+        const bool over = call.body.size() > call.limit;
+        if (over && !call.capped) throw NetError("ContentTooLarge", "the reply is too large");
+        if (reply.error() != QNetworkReply::NoError && !over && r.status >= 200 && r.status < 300) throw_failure(reply);
+        r.body.assign(call.body.constData(), static_cast<size_t>(call.body.size()));
+        r.content_type = reply.header(QNetworkRequest::ContentTypeHeader).toString().toStdString();
+        r.encoding = encoding_from_content_type(r.content_type);
+        r.headers["www-authenticate"] = QString::fromLatin1(reply.rawHeader("WWW-Authenticate")).toStdString();
+        return r;
+    }
+
     [[noreturn]] static void throw_failure(const QNetworkReply& reply) {
         const std::string msg = reply.errorString().toStdString();
         switch (reply.error()) {
@@ -168,6 +300,7 @@ private:
         }
     }
 
+    const std::shared_ptr<Session> session_ = std::make_shared<Session>();
     std::mutex m_;
     std::string user_agent_ = "dopeIPTV/1.0";
     std::vector<std::pair<std::string, std::string>> headers_;

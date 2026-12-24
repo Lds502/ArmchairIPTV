@@ -122,6 +122,8 @@ struct HttpRequest {
 
 struct HttpTransport {
     virtual ~HttpTransport() = default;
+    // Ends the calls under way with NetError("Cancelled") and refuses later ones.
+    virtual void cancel() {}
     // The general call (POST, a login, the reply's headers). The default does what get() can: a plain GET.
     virtual HttpResponse send(const HttpRequest& r) {
         if (r.method != "GET" || r.auth.on()) throw NetError("RequestException", "this transport cannot send that request");

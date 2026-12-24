@@ -4,16 +4,20 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QThread>
+#include <atomic>
 #include <cstdio>
+#include <thread>
 #include "../qt/qt_http.h"
 using namespace arm;
 static int checks = 0, failures = 0;
 #define CHECK(cond) do { checks++; if (!(cond)) { failures++; std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); } } while (0)
 
 struct Server : QTcpServer {
+    std::atomic<int> connections{0};
     Server() {
         connect(this, &QTcpServer::newConnection, this, [this] {
             while (QTcpSocket* s = nextPendingConnection()) {
+                connections++;
                 connect(s, &QTcpSocket::readyRead, this, [this, s] { answer(s); });
                 connect(s, &QTcpSocket::disconnected, s, &QObject::deleteLater);
             }
@@ -33,6 +37,7 @@ struct Server : QTcpServer {
         if (path == "/cut") {
             s->write("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n[{\"half\":");
             s->disconnectFromHost();
+        } else if (path == "/never") {
         } else if (path == "/big") {
             s->write(reply(QByteArray(200000, 'x')));
         } else if (path == "/missing") {
@@ -92,6 +97,31 @@ int main(int argc, char** argv) {
     own.headers = {{"Cookie", "mac=mine"}};
     std::string sent = http.send(own).body;
     CHECK(sent.find("mac=mine") != std::string::npos && sent.find("a=server") == std::string::npos);
+
+    int before = server.connections;
+    std::vector<std::thread> workers;
+    std::atomic<int> good{0};
+    for (int w = 0; w < 8; w++)
+        workers.emplace_back([&] {
+            for (int i = 0; i < 50; i++) good += get("/").body == "ok";
+        });
+    for (auto& t : workers) t.join();
+    CHECK(good == 400);
+    std::printf("400 requests from 8 threads opened %d connections\n", server.connections - before);
+    CHECK(server.connections - before <= 8);
+
+    std::string ended;
+    std::thread waiting([&] { ended = fails_as("/never"); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    auto t0 = std::chrono::steady_clock::now();
+    http.cancel();
+    waiting.join();
+    CHECK(ended == "Cancelled");
+    CHECK(fails_as("/") == "Cancelled");
+    CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(1));
+    CHECK(QtHttp().send(login).body == "in");
+    NetThread::stop();
+    CHECK(fails_as("/") == "Cancelled");
 
     server_thread.quit();
     server_thread.wait();
