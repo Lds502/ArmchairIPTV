@@ -1,5 +1,4 @@
 // The HttpTransport the application uses: Qt Network, one blocking GET at a time on the calling (worker) thread.
-// NOT COMPILED OR TESTED YET: it needs Qt 6 (Network) and is built with the application in the next stage.
 #pragma once
 #include <QEventLoop>
 #include <QAuthenticator>
@@ -134,30 +133,13 @@ public:
         loop.exec();
 
         QVariant st = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute);
-        if (!st.isValid()) {  // no HTTP reply at all
-            const auto err = reply->error();
-            std::string msg = reply->errorString().toStdString();
-            if (err == QNetworkReply::TimeoutError || err == QNetworkReply::OperationCanceledError)
-                throw NetError("Timeout", msg);
-            switch (err) {
-            case QNetworkReply::ConnectionRefusedError:
-            case QNetworkReply::RemoteHostClosedError:
-            case QNetworkReply::HostNotFoundError:
-            case QNetworkReply::NetworkSessionFailedError:
-            case QNetworkReply::TemporaryNetworkFailureError:
-            case QNetworkReply::SslHandshakeFailedError:
-            case QNetworkReply::ProxyConnectionRefusedError:
-            case QNetworkReply::ProxyConnectionClosedError:
-            case QNetworkReply::ProxyNotFoundError:
-            case QNetworkReply::UnknownNetworkError:
-            case QNetworkReply::ProxyTimeoutError: throw NetError("ConnectionError", msg);
-            default: throw NetError("RequestException", msg);
-            }
-        }
+        if (!st.isValid()) throw_failure(*reply);  // no HTTP reply at all
         HttpResponse r;
         r.status = st.toInt();
-        const QByteArray body = acc + reply->readAll();
+        const QByteArray body = reply->isOpen() ? acc + reply->readAll() : acc;
         if (rq.max_bytes == 0 && body.size() > limit) throw NetError("ContentTooLarge", "the reply is too large");
+        const bool cut_off = reply->error() != QNetworkReply::NoError && body.size() <= limit;
+        if (cut_off && r.status >= 200 && r.status < 300) throw_failure(*reply);
         r.body.assign(body.constData(), static_cast<size_t>(body.size()));
         r.content_type = reply->header(QNetworkRequest::ContentTypeHeader).toString().toStdString();
         r.encoding = encoding_from_content_type(r.content_type);
@@ -166,6 +148,26 @@ public:
     }
 
 private:
+    [[noreturn]] static void throw_failure(const QNetworkReply& reply) {
+        const std::string msg = reply.errorString().toStdString();
+        switch (reply.error()) {
+        case QNetworkReply::TimeoutError:
+        case QNetworkReply::OperationCanceledError: throw NetError("Timeout", msg);
+        case QNetworkReply::ConnectionRefusedError:
+        case QNetworkReply::RemoteHostClosedError:
+        case QNetworkReply::HostNotFoundError:
+        case QNetworkReply::NetworkSessionFailedError:
+        case QNetworkReply::TemporaryNetworkFailureError:
+        case QNetworkReply::SslHandshakeFailedError:
+        case QNetworkReply::ProxyConnectionRefusedError:
+        case QNetworkReply::ProxyConnectionClosedError:
+        case QNetworkReply::ProxyNotFoundError:
+        case QNetworkReply::UnknownNetworkError:
+        case QNetworkReply::ProxyTimeoutError: throw NetError("ConnectionError", msg);
+        default: throw NetError("RequestException", msg);
+        }
+    }
+
     std::mutex m_;
     std::string user_agent_ = "dopeIPTV/1.0";
     std::vector<std::pair<std::string, std::string>> headers_;

@@ -165,6 +165,11 @@ if(ARMCHAIR_APP)
   else()
     target_link_libraries(armchairiptv PRIVATE psapi winmm iphlpapi ws2_32)                # the memory figures in the log
   endif()
+  if(ARMCHAIR_TESTS)
+    add_executable(test_http tests/test_http.cpp)
+    target_link_libraries(test_http PRIVATE armchair_core Qt6::Core Qt6::Network Threads::Threads)
+    add_test(NAME http COMMAND test_http)
+  endif()
   target_compile_options(armchairiptv PRIVATE -Wall -Wextra -Wno-unused-parameter)
   # where Main.qml is when nothing else says: the qml folder of the source
   target_compile_definitions(armchairiptv PRIVATE ARMCHAIR_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
