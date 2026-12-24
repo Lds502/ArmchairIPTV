@@ -96,12 +96,24 @@ object Xtream {
     }
 }
 
+/** Ids for the channels of one list that has none of its own: the address, so a refresh leaves a channel its id wherever it moves to; an address listed again gets a number after it. */
+class UrlIds {
+    private val used = HashSet<String>()
+    private val times = HashMap<String, Int>()
+    fun next(url: String): String {
+        var id = url
+        while (!used.add(id)) { val n = (times[url] ?: 1) + 1; times[url] = n; id = "$url#$n" }
+        return id
+    }
+}
+
 /** Plain M3U / M3U8 playlist. */
 object M3u {
     private val attr = Regex("""([\w-]+)="([^"]*)"""")
 
     fun parse(text: String): Playlist {
         val out = ArrayList<Channel>()
+        val ids = UrlIds()
         var epgUrl: String? = null
         var name = ""; var group = "Other"; var logo: String? = null; var epg: String? = null; var chno: Int? = null
         var pending = false
@@ -119,7 +131,7 @@ object M3u {
                 chno = attrs["tvg-chno"]?.trim()?.toIntOrNull()
                 pending = true
             } else if (pending && line.isNotEmpty() && !line.startsWith("#")) {
-                out += Channel(id = out.size.toString(), name = name, group = group, logo = logo, url = line, epgId = epg, num = chno ?: (out.size + 1))
+                out += Channel(id = ids.next(line), name = name, group = group, logo = logo, url = line, epgId = epg, num = chno ?: (out.size + 1))
                 pending = false
             }
         }

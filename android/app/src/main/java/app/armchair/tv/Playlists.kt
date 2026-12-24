@@ -67,6 +67,7 @@ object PlaylistCache {
             JsonReader(f.bufferedReader()).use { r ->
                 var t = 0L; var epg: String? = null
                 val out = ArrayList<Channel>()
+                val ids = UrlIds()
                 r.beginObject()
                 while (r.hasNext()) when (r.nextName()) {
                     "t" -> t = r.nextLong()
@@ -79,7 +80,7 @@ object PlaylistCache {
                             val logo = r.nextString(); val url = r.nextString(); val epgId = r.nextString()
                             val sid = r.nextString(); val arch = r.nextInt(); val num = r.nextInt()
                             r.endArray()
-                            out += Channel(id = id0, name = name, group = group, logo = logo.ifBlank { null }, url = url,
+                            out += Channel(id = if (sid.isBlank()) ids.next(url) else id0, name = name, group = group, logo = logo.ifBlank { null }, url = url,
                                 epgId = epgId.ifBlank { null }, streamId = sid.ifBlank { null }, archiveDays = arch, num = num)
                         }
                         r.endArray()
