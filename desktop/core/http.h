@@ -115,8 +115,9 @@ struct HttpRequest {
     // thread as the body arrives; the reply is still returned whole at the end.
     std::function<void(long long got, long long total)> on_data;
     // Stop reading once more than this many bytes have arrived (0: no limit); the reply holds what came, which is then over the
-    // limit.
+    // limit. With 0 the transport throws NetError past MAX_BODY.
     long long max_bytes = 0;
+    static constexpr long long MAX_BODY = 512LL << 20;
 };
 
 struct HttpTransport {

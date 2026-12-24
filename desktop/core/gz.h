@@ -6,7 +6,9 @@
 
 namespace arm::gz {
 
-inline std::optional<std::string> decompress(const std::string& data) {
+constexpr size_t MAX_UNPACKED = size_t(1) << 30;
+
+inline std::optional<std::string> decompress(const std::string& data, size_t max = MAX_UNPACKED) {
     z_stream z{};
     if (inflateInit2(&z, 31) != Z_OK) return std::nullopt;  // 31: gzip only
     z.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(data.data()));
@@ -18,7 +20,7 @@ inline std::optional<std::string> decompress(const std::string& data) {
         z.next_out = reinterpret_cast<Bytef*>(buf);
         z.avail_out = sizeof buf;
         rc = inflate(&z, Z_NO_FLUSH);
-        if (rc != Z_OK && rc != Z_STREAM_END) {
+        if ((rc != Z_OK && rc != Z_STREAM_END) || out.size() + sizeof buf - z.avail_out > max) {
             inflateEnd(&z);
             return std::nullopt;
         }

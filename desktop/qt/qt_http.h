@@ -124,12 +124,12 @@ public:
         if (rq.on_data)
             QObject::connect(reply.get(), &QNetworkReply::downloadProgress, &loop,
                              [&](qint64 got, qint64 total) { rq.on_data(got, total > 0 ? total : 0); });
-        QByteArray acc;  // with a size limit the body is read as it comes, and the transfer stops past the limit
-        if (rq.max_bytes > 0)
-            QObject::connect(reply.get(), &QNetworkReply::readyRead, &loop, [&] {
-                acc += reply->readAll();
-                if (acc.size() > rq.max_bytes) reply->abort();
-            });
+        QByteArray acc;  // read as it comes; the transfer stops past the limit
+        const long long limit = rq.max_bytes > 0 ? rq.max_bytes : HttpRequest::MAX_BODY;
+        QObject::connect(reply.get(), &QNetworkReply::readyRead, &loop, [&] {
+            acc += reply->readAll();
+            if (acc.size() > limit) reply->abort();
+        });
         QObject::connect(reply.get(), &QNetworkReply::finished, &loop, &QEventLoop::quit);
         loop.exec();
 
@@ -156,7 +156,8 @@ public:
         }
         HttpResponse r;
         r.status = st.toInt();
-        QByteArray body = rq.max_bytes > 0 ? acc + reply->readAll() : reply->readAll();
+        const QByteArray body = acc + reply->readAll();
+        if (rq.max_bytes == 0 && body.size() > limit) throw NetError("ContentTooLarge", "the reply is too large");
         r.body.assign(body.constData(), static_cast<size_t>(body.size()));
         r.content_type = reply->header(QNetworkRequest::ContentTypeHeader).toString().toStdString();
         r.encoding = encoding_from_content_type(r.content_type);

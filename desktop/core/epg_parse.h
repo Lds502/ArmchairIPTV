@@ -19,6 +19,7 @@
 #include <zlib.h>
 #include "catalog.h"
 #include "catalog_logic.h"
+#include "gz.h"
 #include "xml.h"
 
 namespace arm::epg {
@@ -29,7 +30,7 @@ struct GuideError : std::runtime_error {
 
 // ---- gzip, every member of the stream (Python's gunzip_gently); throws GuideError("zlib.error") on damaged or cut-short data
 // ----
-inline std::string gunzip_all(const std::string& data) {
+inline std::string gunzip_all(const std::string& data, size_t max = gz::MAX_UNPACKED) {
     std::string out;
     size_t pos = 0;
     while (pos < data.size()) {
@@ -46,6 +47,10 @@ inline std::string gunzip_all(const std::string& data) {
             if (rc != Z_OK && rc != Z_STREAM_END) {
                 inflateEnd(&z);
                 throw GuideError("zlib.error");
+            }
+            if (out.size() + buf.size() - z.avail_out > max) {
+                inflateEnd(&z);
+                throw GuideError("the guide is too large");
             }
             out.append(buf.data(), buf.size() - z.avail_out);
             if (rc == Z_OK && z.avail_in == 0 && z.avail_out != 0) {

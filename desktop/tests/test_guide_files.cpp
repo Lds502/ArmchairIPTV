@@ -48,9 +48,18 @@ static void trimming_frees_the_text() {
     for (size_t i = 0; i < recent->find("c")->size(); i++)
         CHECK(recent->find("c")->title(i) == whole->find("c")->title(i + cut) && recent->find("c")->desc(i) == whole->find("c")->desc(i + cut));
 }
+static void unpacking_stops_at_the_limit() {
+    std::string packed = gzip_bytes(std::string(1000000, 'a'));
+    CHECK(gunzip_all(packed, 1000000).size() == 1000000);
+    bool refused = false;
+    try { gunzip_all(packed, 999999); } catch (const GuideError&) { refused = true; }
+    CHECK(refused);
+    CHECK(gz::decompress(packed, 1000000) && !gz::decompress(packed, 999999));
+}
 
 int main() {
     trimming_frees_the_text();
+    unpacking_stops_at_the_limit();
     const double now = static_cast<double>(std::time(nullptr));
     GuideData g = parse_xmltv(doc(6, 60, static_cast<int64_t>(now) - 3600), 7, now);
     CHECK(g.by_id.size() == 6);
