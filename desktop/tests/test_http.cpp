@@ -4,6 +4,7 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QThread>
+#include <QTimer>
 #include <atomic>
 #include <cstdio>
 #include <thread>
@@ -37,6 +38,11 @@ struct Server : QTcpServer {
         if (path == "/cut") {
             s->write("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n[{\"half\":");
             s->disconnectFromHost();
+        } else if (path == "/long") {
+            s->write("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n[{\"whole\":1}]");
+            s->disconnectFromHost();
+        } else if (path == "/slow") {
+            QTimer::singleShot(1500, s, [s] { s->write(reply("ok")); });
         } else if (path == "/never") {
         } else if (path == "/big") {
             s->write(reply(QByteArray(200000, 'x')));
@@ -83,7 +89,8 @@ int main(int argc, char** argv) {
     CHECK(get("/missing").status == 404 && get("/missing").body == "no such thing");
     CHECK(get("/big").body.size() == 200000);
     CHECK(get("/big", 1000).body.size() > 1000);
-    CHECK(fails_as("/cut") == "ConnectionError");
+    CHECK(fails_as("/cut") == "RequestException");
+    CHECK(get("/long").body == "[{\"whole\":1}]");
 
     HttpRequest login;
     login.url = at + "/login";
@@ -109,6 +116,20 @@ int main(int argc, char** argv) {
     CHECK(good == 400);
     std::printf("400 requests from 8 threads opened %d connections\n", server.connections - before);
     CHECK(server.connections - before <= 8);
+
+    std::atomic<int> answered{0};
+    std::vector<std::thread> crowd;
+    for (int w = 0; w < 20; w++)
+        crowd.emplace_back([&] {
+            HttpRequest r;
+            r.url = at + "/slow";
+            r.read_timeout = r.connect_timeout = 2;
+            try {
+                answered += http.send(r).body == "ok";
+            } catch (const NetError&) {}
+        });
+    for (auto& t : crowd) t.join();
+    CHECK(answered == 20);
 
     std::string ended;
     std::thread waiting([&] { ended = fails_as("/never"); });

@@ -2,6 +2,7 @@
 // so connections stay open and are used again.
 #pragma once
 #include <QAuthenticator>
+#include <QHttp1Configuration>
 #include <QNetworkAccessManager>
 #include <QNetworkProxy>
 #include <QNetworkReply>
@@ -16,6 +17,7 @@
 #include <memory>
 #include <mutex>
 #include "../core/http.h"
+#include "../core/json_value.h"
 
 namespace arm {
 
@@ -186,6 +188,10 @@ public:
         req.setMaximumRedirectsAllowed(30);
         // Qt has one inactivity timeout; Python's (connect, read) pair becomes the longer of the two.
         req.setTransferTimeout(static_cast<int>(std::max(connect_timeout, read_timeout) * 1000));
+        // That timeout also runs while a request waits for a free connection, so there is one for every worker.
+        QHttp1Configuration http1;
+        http1.setNumberOfConnectionsPerHost(32);
+        req.setHttp1Configuration(http1);
 
         for (const auto& h : rq.headers)
             req.setRawHeader(QByteArray::fromStdString(h.first), QByteArray::fromStdString(h.second));
@@ -272,7 +278,10 @@ private:
         if (reply.isOpen()) call.body += reply.readAll();
         const bool over = call.body.size() > call.limit;
         if (over && !call.capped) throw NetError("ContentTooLarge", "the reply is too large");
-        if (reply.error() != QNetworkReply::NoError && !over && r.status >= 200 && r.status < 300) throw_failure(reply);
+        // A server can name a wrong length and still send everything; any other reply cut short fails, but the server is there.
+        if (reply.error() != QNetworkReply::NoError && !over && r.status >= 200 && r.status < 300 &&
+            !Json::parse(call.body.toStdString()))
+            throw NetError("RequestException", reply.errorString().toStdString());
         r.body.assign(call.body.constData(), static_cast<size_t>(call.body.size()));
         r.content_type = reply.header(QNetworkRequest::ContentTypeHeader).toString().toStdString();
         r.encoding = encoding_from_content_type(r.content_type);
