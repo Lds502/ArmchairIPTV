@@ -559,7 +559,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                         val pl = fetch(s)
                         withContext(Dispatchers.IO) { PlaylistCache.write(getApplication(), s.id, pl) }
                         val pre = prepare(pl)
-                        if (activeId == s.id) { raw = pre.first; channels = pre.second }
+                        if (activeId == s.id) { raw = pre.first; channels = pre.second; loadEpg(s.epg.ifBlank { pl.epgUrl }, force = false) }
                     } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { }
                 }
                 return@launch

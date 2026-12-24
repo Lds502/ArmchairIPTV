@@ -24,10 +24,10 @@ class EpgIndex(
     /** A rough size in bytes for the memory readout: the programme objects (their texts are shared, pooled when read). */
     fun approxBytes(): Long = programmeCount * 56L + byId.size * 140L + byName.size * 100L
 
-    private val memo = java.util.concurrent.ConcurrentHashMap<String, List<Programme>>()
+    private val memo = java.util.concurrent.ConcurrentHashMap<Pair<String?, String>, List<Programme>>()
 
-    /** A channel's programmes. Remembered per channel: finding them lower-cases and re-spells the names, and the lists ask for every row on every redraw. */
-    fun list(ch: Channel): List<Programme> = memo.getOrPut(ch.id) {
+    /** A channel's programmes. Remembered by what they are found with (a refresh can change it under the same channel id): finding them lower-cases and re-spells the names, and the lists ask for every row on every redraw. */
+    fun list(ch: Channel): List<Programme> = memo.getOrPut(ch.epgId to ch.name) {
         val id = ch.epgId?.trim()?.lowercase()
         val direct = if (!id.isNullOrEmpty()) byId[id] else null
         direct ?: byName[normalizeName(ch.name)]?.let { byId[it] } ?: emptyList()
