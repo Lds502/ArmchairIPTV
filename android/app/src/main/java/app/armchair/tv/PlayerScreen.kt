@@ -23,7 +23,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.video.VideoFrameMetadataListener
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
@@ -104,7 +103,6 @@ class Playback(ctx: Context, private val m: AppModel, val channel: Channel) {
     private val appCtx: Context = ctx.applicationContext
     /** A catch-up stream whose picture stalled is read again without counting recovery points as entry points (see the watchdog in start()). */
     private var strict = false
-    // Start after 1 s of picture (the default waits 2.5 s) and after a stall resume at 2 s (default 5 s).
     private val bufMs = m.uiInt("buffer", 15) * 1000
     private val ua = UA_STRINGS[m.ui("ua", "default")].orEmpty()
     private val auth: String? = splitAuth(channel.url).second
@@ -135,12 +133,9 @@ class Playback(ctx: Context, private val m: AppModel, val channel: Channel) {
     /** Where this player's downloaded bytes can be copied to a recording (a player carried over from the preview already has its own). */
     val tap: RecTap = adopted?.let { m.taps[it] } ?: RecTap()
     private fun wrap(f: androidx.media3.datasource.DataSource.Factory) = if (channel.vod) f else teeFactory(f, tap)
+    private val loads: SwitchingLoadControl = adopted?.let { m.loads[it] } ?: SwitchingLoadControl(Th.lowEnd, bufMs, full = true)
     val player: ExoPlayer = adopted ?: ExoPlayer.Builder(ctx, renderers)
-        .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(bufMs, maxOf(50_000, bufMs * 3), 1_000, 2_000)
-            // keep the last 20 s: a short step back is then instant, not a new request (a small box keeps 10 s, and stops loading at about 24 MB, to spare its memory)
-            .setBackBuffer(if (Th.lowEnd) 10_000 else 20_000, true)
-            .apply { if (Th.lowEnd) setTargetBufferBytes(24 * 1024 * 1024) }
-            .setPrioritizeTimeOverSizeThresholds(!Th.lowEnd).build())
+        .setLoadControl(loads)
         .apply {
             // Live and catch-up streams are often cut mid-picture-group, and many providers mark their entry points as recovery points
             // rather than full keyframes. Counting those lets the picture start at the first one instead of waiting for the next full keyframe.
@@ -155,6 +150,7 @@ class Playback(ctx: Context, private val m: AppModel, val channel: Channel) {
             else setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(wrap(androidx.media3.datasource.DefaultDataSource.Factory(ctx)), extractors))
         }
         .build()
+    init { loads.full = true; m.loads[player] = loads }
     init { if (adopted == null) { m.taps[player] = tap; if (!channel.vod) armRing(ctx, m, player, tap) } }
     /** Whether a recording can copy this player's bytes: a live channel read straight from the provider (not a catch-up, a kept window, or a film). */
     fun canTee(): Boolean = !channel.vod && ts == null && origin == 0L && !released && !handed
@@ -353,7 +349,7 @@ class Playback(ctx: Context, private val m: AppModel, val channel: Channel) {
         handed = true
         player.removeListener(listener)
         m.handoff?.second?.release()
-        m.handoff = channel.id to player
+        loads.full = false; m.handoff = channel.id to player
         m.handoffCatchup = origin != 0L; m.handoffOrigin = origin
         return true
     }
@@ -374,7 +370,7 @@ class Playback(ctx: Context, private val m: AppModel, val channel: Channel) {
         if (keep) {
             player.removeListener(listener)
             m.handoff?.second?.release()
-            m.handoff = channel.id to player
+            loads.full = false; m.handoff = channel.id to player
             m.handoffCatchup = origin != 0L; m.handoffOrigin = origin      // a programme from catch-up carries on in the tile too, as that programme
         } else { try { leveller?.release() } catch (_: Exception) {}; ts?.stop(); ts = null; player.release() }
     }

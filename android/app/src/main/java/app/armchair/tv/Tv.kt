@@ -810,12 +810,12 @@ private fun LivePreview(m: AppModel, ch: Channel?) {
     fun set(p: androidx.media3.exoplayer.ExoPlayer?, id: String? = null) { drop(); m.previewCatchup = false; holder[0] = p; player = p; if (p != null) m.previewPlayers += p; if (p != null && id != null) m.livePreview = id to p }
     fun build(): androidx.media3.exoplayer.ExoPlayer {
         val tap = RecTap()      // a recording of this channel can copy what the player downloads, if the full-screen player carries it on
+        val load = SwitchingLoadControl(Th.lowEnd, m.uiInt("buffer", 15) * 1000, full = false)
         return androidx.media3.exoplayer.ExoPlayer.Builder(ctx, armchairRenderers(ctx, m)).apply {
             setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(teeFactory(androidx.media3.datasource.DefaultDataSource.Factory(ctx), tap), armchairExtractors()))
-            // a small box keeps a short buffer for the preview: less memory and less to download while the picture is only a thumbnail
-            if (Th.lowEnd) setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(1500, 6000, 800, 1500).build())
+            setLoadControl(load)
         }.build().apply { volume = 1f; trackSelectionParameters = trackSelectionParameters.buildUpon().setMaxVideoSizeSd().build() }      // a small picture needs no more
-            .also { m.taps[it] = tap; armRing(ctx, m, it, tap) }
+            .also { m.taps[it] = tap; m.loads[it] = load; armRing(ctx, m, it, tap) }
     }
     LaunchedEffect(ch?.id, attempt, restartKey) {
         if (player != null && ch?.id == ownedId && attempt == 0) return@LaunchedEffect   // the handed-over player

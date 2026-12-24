@@ -138,6 +138,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var previewKept = false
     /** Where each player's downloaded bytes can be copied to a recording (see Tee.kt). */
     val taps = java.util.WeakHashMap<androidx.media3.exoplayer.ExoPlayer, RecTap>()
+    val loads = java.util.WeakHashMap<androidx.media3.exoplayer.ExoPlayer, SwitchingLoadControl>()
     /** The full-screen player, while there is one. */
     var playback: Playback? = null
     fun dropKeptPreview() {
