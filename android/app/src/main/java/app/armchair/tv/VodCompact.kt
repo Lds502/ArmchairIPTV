@@ -102,6 +102,13 @@ class VodCompact(
 
     companion object {
         const val SEP = '\u0001'
+        /** How many titles a saved list holds, from the start of its file (the same in both forms of it); null when it was made from something else than [key]. */
+        fun savedSize(i: java.io.DataInputStream, key: String): Int? {
+            val magic = i.readInt()
+            if ((magic != 0x564F4431 && magic != 0x564F4432) || i.readUTF() != key) return null
+            i.readLong()
+            return i.readInt().takeIf { it in 0..2_000_000 }
+        }
         fun readFrom(i: java.io.DataInputStream, kind: String): VodCompact? {
             val at = i.readLong(); val n = i.readInt()
             if (n < 0 || n > 2_000_000) return null

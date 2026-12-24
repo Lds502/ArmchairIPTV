@@ -18,5 +18,14 @@ class VodCompactTest {
         assertEquals(listOf("Film É 999"), c.search(listOf("999", "é"), "film", 5).map { it.name })
     }
 
+    @Test fun theCountComesFromTheStartOfTheFile() {
+        val b = VodCompact.Builder("movie", 0); repeat(42) { b.add("$it", "n", "", "", "", "") }
+        val bytes = ByteArrayOutputStream().also { val o = DataOutputStream(it); o.writeInt(0x564F4432); o.writeUTF("mine"); b.build(5L).writeTo(o) }.toByteArray()
+        fun size(key: String, from: ByteArray = bytes) = VodCompact.savedSize(DataInputStream(ByteArrayInputStream(from)), key)
+        assertEquals(42, size("mine", bytes.copyOf(22)))
+        assertEquals(null, size("another login"))
+        assertEquals(null, size("mine", byteArrayOf(0) + bytes))
+    }
+
     @Test fun anEmptyListIsEmpty() = assertEquals(0, VodCompact.Builder("movie", 0).build(0L).size)
 }

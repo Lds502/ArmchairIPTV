@@ -504,7 +504,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         currentLogin = s.toLogin(); activeId = s.id; store.setActiveId(s.id)
         raw = pre.first; channels = pre.second
         loadEpg(s.epg.ifBlank { pl.epgUrl }, force = false, splash = firstList)   // the start-up screen waits for a due guide only on the first list
-        countContents(s, raw.size)
         serverOffsetSec = null
         currentLogin?.takeIf { it.kind == "xtream" }?.let { l -> viewModelScope.launch { serverOffsetSec = withContext(Dispatchers.IO) { Vod.serverClockOffset(l) } } }
     }
@@ -520,6 +519,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val p = store.pref("totals_${activeId ?: return ""}", "").split(",").mapNotNull { it.toIntOrNull() }
         return if (p.size == 3) describeTotals(p[0], p[1], p[2], "  \u2022  ") else ""
     }
+    /** Titles in the saved search index, or as the provider lists them (its whole list is downloaded for that) when there is none. */
+    private fun countOf(l: Login, kind: String): Int = vodSearchIdx[vodKey(l, kind)]?.size
+        ?: try { java.io.DataInputStream(vodFile(l, kind).inputStream().buffered()).use { VodCompact.savedSize(it, vodKey(l, kind)) } } catch (_: java.io.IOException) { null }
+        ?: Vod.count(l, kind)
     /** Counts the channels, movies and shows once per run, keeps the numbers for Settings > Playlists, and says them the first time. */
     private fun countContents(s: Saved, channelCount: Int) {
         if (!counted.add(s.id)) return
@@ -529,8 +532,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             var movies = 0; var shows = 0
             if (s.kind == "xtream") withContext(Dispatchers.IO) {
-                try { movies = Vod.count(login, "movie") } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {}
-                try { shows = Vod.count(login, "series") } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {}
+                try { movies = countOf(login, "movie") } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {}
+                try { shows = countOf(login, "series") } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {}
             }
             store.setPref(key, "$channelCount,$movies,$shows"); uiRev++
             if (first) toast("Found " + describeTotals(channelCount, movies, shows, ", "))
@@ -552,7 +555,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val cached = if (force) null else withContext(Dispatchers.IO) { PlaylistCache.read(getApplication(), s.id) }
             if (cached != null) {
-                apply(s, cached.first, prepare(cached.first)); loggedIn = true; loading = false
+                apply(s, cached.first, prepare(cached.first)); countContents(s, raw.size); loggedIn = true; loading = false
                 if (resume) lastKey?.let { k -> channels.firstOrNull { it.key == k }?.let { playFrom(it, channels) } }
                 if (stale(s, cached.second)) {
                     try {
@@ -569,6 +572,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 withContext(Dispatchers.IO) { PlaylistCache.write(getApplication(), s.id, pl) }
                 apply(s, pl, prepare(pl)); loggedIn = true
                 if (!force) firstSetup(s) else warmLists(s.toLogin())
+                countContents(s, raw.size)
                 if (resume) lastKey?.let { k -> channels.firstOrNull { it.key == k }?.let { playFrom(it, channels) } }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e
             } catch (e: Exception) { error = friendly(e); loggedIn = false }
@@ -665,6 +669,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                     val pre = prepare(pl)
                     resetSession(); apply(d, pl, pre); loggedIn = true; loading = false; error = null; playlistsOpen = false
                     if (!editing) firstSetup(d) else warmLists(d.toLogin())      // a new playlist: everything is fetched and kept now, behind a progress screen
+                    countContents(d, raw.size)
                 }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e
             } catch (e: Exception) { setupMsg = friendly(e); loading = false; if (!loggedIn) error = friendly(e) }
