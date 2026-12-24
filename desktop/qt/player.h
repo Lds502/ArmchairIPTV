@@ -188,12 +188,21 @@ public:
     }
     // For the stream playing now only: the next one starts from Settings'.
     void set_audio_once(const std::string& norm, double centre_db) {
-        norm_ = norm;
-        centre_ = centre_db;
+        {
+            std::lock_guard<std::mutex> g(af_lock_);
+            norm_ = norm;
+            centre_ = centre_db;
+        }
         apply_af();
     }
-    std::string norm() const { return norm_; }
-    double centre() const { return centre_; }
+    std::string norm() const {
+        std::lock_guard<std::mutex> g(af_lock_);
+        return norm_;
+    }
+    double centre() const {
+        std::lock_guard<std::mutex> g(af_lock_);
+        return centre_;
+    }
 
     void warm_up() { ensure(); }  // start mpv now, so the first Enter does not pay for it
     mpv_handle* core() const {
@@ -312,12 +321,12 @@ public:
         std::string error;
         for (int attempt = 1; attempt <= 2; attempt++) {
             mpv_handle* m = ensure();
-            if (norm_ != saved_audio_.first || centre_ != saved_audio_.second) {
-                norm_ = saved_audio_.first;
-                centre_ = saved_audio_.second;
-                apply_af();
-            }  // a one-off ends
-            last_error_.clear();
+            if (norm() != saved_audio_.first || centre() != saved_audio_.second)
+                set_audio_once(saved_audio_.first, saved_audio_.second);  // a one-off ends
+            {
+                std::lock_guard<std::mutex> g(err_lock_);
+                last_error_.clear();
+            }
             refused_ = false;
             t0_ = now_s();
             first_ = true;
@@ -408,20 +417,21 @@ private:
     mpv_handle* mpv_ = nullptr;
     mpv_handle* closed_ = nullptr;  // its window was closed: no longer used, still to be destroyed
     std::thread events_;
-    std::mutex af_lock_;  // af_set_ and af_known_
+    mutable std::mutex af_lock_;  // af_set_, af_known_, norm_ and centre_
     std::atomic<bool> stop_events_{false};
-    double t0_ = 0;
+    std::atomic<double> t0_{0};
     std::atomic<bool> first_{false}, refused_{false};
     std::string last_error_;
     std::mutex err_lock_;
-    double ref_logged_ = 0, underrun_logged_ = 0;
+    double ref_logged_ = 0;
+    std::atomic<double> underrun_logged_{0};
     int ref_skipped_ = 0;
     std::string norm_ = "off";
     double centre_ = 0;
     std::pair<std::string, double> saved_audio_{"off", 0.0};
     std::string af_set_;
     bool af_known_ = false;
-    double pos_ = 0;
+    std::atomic<double> pos_{0};
 
     static double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
     static std::string dashed(std::string s) {

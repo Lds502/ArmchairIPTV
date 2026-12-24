@@ -45,7 +45,7 @@ struct MpvVideoState {
     bool finish_env = std::getenv("ARMCHAIR_FINISH") == nullptr || std::string(std::getenv("ARMCHAIR_FINISH")) != "0";
     bool want_finish() const { return finish_env && diagnostics(); }
     bool flip_y = std::getenv("ARMCHAIR_FLIP") != nullptr && std::string(std::getenv("ARMCHAIR_FLIP")) != "0";
-    double last_ask = 0;  // when mpv last said "a picture is ready" (steady clock seconds); 0: none pending
+    std::atomic<double> last_ask{0};  // when mpv last said "a picture is ready" (steady clock seconds); 0: none pending
     void say(const std::string& m) const {
         if (log) log(m);
     }

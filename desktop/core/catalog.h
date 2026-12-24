@@ -3,6 +3,7 @@
 // and the caller decides what runs where. Rows are Json, as the Python hands out dicts.
 // Part 2 (now/next, the guide's clock, catch-up) and part 3 (sport search) are not here yet.
 #pragma once
+#include <atomic>
 #include <mutex>
 #include <functional>
 #include <map>
@@ -577,6 +578,7 @@ public:
                 if (row.truthy()) out.push_back(row);
             }
         if (out.empty()) {
+            std::lock_guard<std::mutex> g(vodc_mx_);
             empty_note =
                 "category " + (category_id.empty() ? std::string("all") : category_id) + " (" + kind + "): the provider sent " +
                 (rows.is_array() ? std::to_string(rows.size()) + " rows, none usable" : py_type_name(rows) + ", not a list");
@@ -584,6 +586,10 @@ public:
             remember_vod(kind, category_id, now, out);
         }
         return out;
+    }
+    std::string last_empty_note() {
+        std::lock_guard<std::mutex> g(vodc_mx_);
+        return empty_note;
     }
     void remember_vod(const std::string& kind, const std::string& category_id, double now, const std::vector<Json>& out) {
         std::lock_guard<std::mutex> lk(vodc_mx_);
@@ -732,6 +738,7 @@ public:
     }
 
     Json trailers() const {
+        std::lock_guard<std::mutex> g(trailer_mx_);
         Json o = Json::object();
         for (auto& t : trailers_) o.set(t.first, t.second);
         return o;
@@ -934,10 +941,23 @@ public:
     }
 
     // -- the guide's clock -----------------------------------------------------------------------------------------------
+    // The user's own shift (none = work it out) and the one found earlier, if any.
+    void set_shift(std::optional<double> own, std::optional<double> found) {
+        std::lock_guard<std::mutex> g(shift_mx_);
+        epg_shift = own;
+        auto_shift = found;
+    }
+    void detect_again() {
+        std::lock_guard<std::mutex> g(shift_mx_);
+        detecting = false;
+    }
     // Once: work the provider's clock out from the XMLTV guide (the caller's `spawn` decides where it runs).
     void start_detect() {
-        if (detecting || !xmltv || epg_shift || auto_shift) return;
-        detecting = true;
+        {
+            std::lock_guard<std::mutex> g(shift_mx_);
+            if (detecting || !xmltv || epg_shift || auto_shift) return;
+            detecting = true;
+        }
         spawn([this] { detect(); });
     }
     void detect() {
@@ -952,7 +972,10 @@ public:
             say("guide: the XMLTV guide had too few matching programmes to tell the provider's clock");
             return;
         }
-        auto_shift = shift;
+        {
+            std::lock_guard<std::mutex> g(shift_mx_);
+            auto_shift = shift;
+        }
         char b[64];
         std::snprintf(b, sizeof b, "%+.2f", *shift / 3600);
         say(std::string("guide: compared with the XMLTV guide, the provider's times are ") + b + " h out; " +
@@ -1035,6 +1058,7 @@ public:
     // Seconds to add to the provider's programme times. Many panels stamp them in the server's zone as if it were UTC, so every
     // programme is an hour out; the provider's own "now playing" flag says which programme is on.
     double guide_shift(const std::vector<std::pair<double, double>>& flagged) {
+        std::lock_guard<std::mutex> g(shift_mx_);
         if (epg_shift) return *epg_shift;
         if (auto_shift) return *auto_shift;
         double now = clock();
@@ -1136,12 +1160,13 @@ public:
     }
 
     // Everything the provider's two guide calls give for ch, with the clock correction, in start order.
-    std::vector<Json> provider_progs(const Json& ch) {
+    // `why` says what went wrong.
+    std::vector<Json> provider_progs(const Json& ch, std::string& why) {
         double shift = guide_shift({});
         std::vector<std::pair<double, Json>> seen;
         Json cid = ch.truthy() ? ch.get("id") : Json();
         if (cid.is_null() || (cid.is_string() && cid.str().empty())) {
-            prov_err_ = "no channel id";
+            why = "no channel id";
             return {};
         }
         for (int call = 0; call < 2; call++) {
@@ -1151,7 +1176,7 @@ public:
             } catch (const std::exception& e) {
                 std::string name = "Exception";
                 if (auto* ce = dynamic_cast<const ClientError*>(&e)) name = ce->kind;
-                prov_err_ = name + ": " + cp_prefix(scrub(e.what()), 120);
+                why = name + ": " + cp_prefix(scrub(e.what()), 120);
                 continue;
             }
             if (!rows.is_array()) continue;
@@ -1189,10 +1214,10 @@ public:
     std::vector<Json> provider_progs_retry(const Json& ch, int tries = 3) {
         std::vector<Json> out;
         for (int n = 0; n < tries; n++) {
-            prov_err_.clear();
-            out = provider_progs(ch);
+            std::string why;
+            out = provider_progs(ch, why);
             if (!out.empty()) break;
-            say("guide for " + py_str(ch.get("name")) + ": empty answer" + (prov_err_.empty() ? "" : " (" + prov_err_ + ")") +
+            say("guide for " + py_str(ch.get("name")) + ": empty answer" + (why.empty() ? "" : " (" + why + ")") +
                 (n + 1 < tries ? ", asking again" : ""));
             if (n + 1 < tries) sleep(1.5 * (n + 1));
         }
@@ -1226,7 +1251,8 @@ public:
         double have = progs.empty() ? 0.0 : progs.back().get("stop").number();
         std::vector<Json> theirs;
         auto provider = [&]() -> std::vector<Json>& {
-            if (theirs.empty()) theirs = back > 3600 ? provider_progs_retry(ch) : provider_progs(ch);
+            std::string why;
+            if (theirs.empty()) theirs = back > 3600 ? provider_progs_retry(ch) : provider_progs(ch, why);
             return theirs;
         };
         if (back > 3600 && !progs.empty() && progs[0].get("start").number() > lo + 3600) {
@@ -1243,8 +1269,7 @@ public:
             std::vector<Json> more;
             for (const auto& p : provider())
                 if (p.get("start").number() >= have && p.get("stop").number() > lo) more.push_back(p);
-            if (!said_week_) {
-                said_week_ = true;
+            if (!said_week_.exchange(true)) {
                 auto last = [&](const std::vector<Json>& ps) {
                     return ps.empty() ? std::string("nothing") : local_text(ps.back().get("stop").number(), "%a %d %H:%M");
                 };
@@ -1280,8 +1305,7 @@ public:
                 Json raw = or_(e.get("title"), Json(""));
                 bool plain = e.get("_plain").truthy();
                 Json title = plain ? raw : Json(b64_any(raw));
-                if (!sampled_) {
-                    sampled_ = true;
+                if (!sampled_.exchange(true)) {
                     say("guide sample: start=" + py_repr(e.get("start")) + " start_timestamp=" +
                         py_repr(e.get("start_timestamp")) + " now_playing=" + py_repr(e.get("now_playing")) +
                         "; this computer's clock says " + local_text(clock(), "%Y-%m-%d %H:%M:%S"));
@@ -1295,14 +1319,13 @@ public:
                 }
             }
         double shift = guide_shift(flagged);
-        if (flagged.empty() && !auto_shift) start_detect();
+        if (flagged.empty()) start_detect();
         if (shift != 0) {
             for (auto& p : parsed) {
                 p.a += shift;
                 p.b += shift;
             }
-            if (!said_shown_ && !parsed.empty()) {
-                said_shown_ = true;
+            if (!parsed.empty() && !said_shown_.exchange(true)) {
                 const P& a0 = parsed[0];
                 say("guide shown: " + py_repr(a0.title) + " starts " + local_text(a0.a, "%H:%M") + " (provider said " +
                     local_text(a0.a - shift, "%H:%M") + ", shift " + signed_int(shift) + " s)");
@@ -1509,6 +1532,7 @@ private:
     }
     void set_trailer(const Json& id, const std::string& url) {
         std::string k = py_str(id);
+        std::lock_guard<std::mutex> g(trailer_mx_);
         for (auto& t : trailers_)
             if (t.first == k) {
                 t.second = url;
@@ -1542,7 +1566,9 @@ private:
         std::vector<Json> rows;
     };
     std::recursive_mutex live_mx_, vod_mx_;
-    std::mutex vodc_mx_;
+    std::mutex vodc_mx_;             // vod_cache_ and empty_note
+    std::mutex shift_mx_;            // epg_shift, auto_shift and detecting
+    mutable std::mutex trailer_mx_;  // trailers_
     std::vector<VodCacheEntry> vod_cache_;
     std::map<std::string, std::pair<double, std::shared_ptr<const VodIndex>>> vod_idx_;
     std::shared_ptr<const LiveIndex> live_idx_;
@@ -1551,8 +1577,7 @@ private:
     double catnames_time_ = 0;
     bool have_catnames_ = false;
     std::vector<std::pair<std::string, std::string>> trailers_;
-    bool sampled_ = false, said_week_ = false, said_shown_ = false;
-    std::string prov_err_;
+    std::atomic<bool> sampled_{false}, said_week_{false}, said_shown_{false};
 };
 
 }  // namespace arm

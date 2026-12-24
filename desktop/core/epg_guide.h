@@ -287,7 +287,7 @@ struct Origin {
 class XmltvGuide : public XmltvSource {
 public:
     static constexpr double CACHE_TTL = 6 * 3600;
-    double cache_ttl = CACHE_TTL;  // how old the guide may get (Settings > Guide data > Update the guide)
+    std::atomic<double> cache_ttl{CACHE_TTL};  // how old the guide may get (Settings > Guide data > Update the guide)
     static constexpr int KEEP_PAST_DAYS = 7;
     static constexpr double RUNS_OUT_S = 3 * 3600;
     static constexpr double REFRESH_RETRY_S = 3600;
@@ -847,13 +847,11 @@ private:
             desc = store_desc_;
         }
         std::shared_ptr<const GuideData> cur;
-        uint64_t gen;
         {
             std::lock_guard<std::mutex> g(data_mx_);
             cur = data_;
-            gen = generation_;
+            if (trim_key_ == std::make_tuple(generation_, keep, desc)) return;
         }
-        if (trim_key_ == std::make_tuple(gen, keep, desc)) return;
         auto cut = trim_guide(cur, keep, desc, wall());
         if (cut != cur) swap_data(cut);
         std::lock_guard<std::mutex> g(data_mx_);

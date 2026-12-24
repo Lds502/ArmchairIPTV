@@ -1,6 +1,7 @@
 // The provider clients of dopeiptv's providers/client.py: Xtream over HTTP, an M3U playlist, and the do-nothing client.
 // They speak to the network only through HttpTransport and to disk only for the list cache, so they run the same in tests.
 #pragma once
+#include <atomic>
 #include <memory>
 #include "catalog.h"
 #include "client_logic.h"
@@ -251,7 +252,7 @@ private:
     }
 
     HttpTransport& http_;
-    double net_down_until_ = 0.0;
+    std::atomic<double> net_down_until_{0.0};
 };
 
 // A plain M3U/M3U8 playlist (a web address, a file: address or a path) in place of an Xtream API: live channels only; the guide
@@ -272,20 +273,20 @@ public:
 
     M3UClient(const std::string& url, HttpTransport& http) : server(py_strip(url)), http_(http) {}
 
-    const std::string& epg_url() const { return list_.epg_url; }
+    std::string epg_url() const { return list()->epg_url; }
     void prepare_guide() { ensure(true); }  // what the guide does before it reads epg_url(): load the list when it is not
-    size_t channel_count() const { return list_.channels.size(); }
+    size_t channel_count() const { return list()->channels.size(); }
 
     // Fetching and parsing the list is this provider's "auth": it proves the address is reachable and yields at least one
     // channel.
     Json authenticate() override {
-        std::string old_epg = list_.epg_url;
-        std::vector<Json> old = list_.channels;
         std::string text = fetch();
-        if (!list_.parse(text)) {  // a refresh that comes back empty keeps the lineup it had
-            list_.channels = old;
-            list_.epg_url = old_epg;
-            throw LocalizedError("err_m3u_no_channels");
+        auto fresh = std::make_shared<M3UPlaylist>();
+        fresh->epg_url = list()->epg_url;
+        if (!fresh->parse(text)) throw LocalizedError("err_m3u_no_channels");  // the lineup it had stays
+        {
+            std::lock_guard<std::mutex> g(list_mx_);
+            list_ = std::move(fresh);
         }
         loaded_ = true;
         stale_ = false;
@@ -303,29 +304,29 @@ public:
     Json live_categories() override {
         ensure(true);
         Json out = Json::array();
-        for (const auto& c : list_.live_categories()) out.push(c);
+        for (const auto& c : list()->live_categories()) out.push(c);
         return out;
     }
     Json live_streams(const Json& category) override {
         ensure(true);
         Json out = Json::array();
         if (category.is_null()) {
-            for (const auto& c : list_.live_streams()) out.push(c);
+            for (const auto& c : list()->live_streams()) out.push(c);
         } else if (category.is_string()) {
-            for (const auto& c : list_.live_streams(category.str())) out.push(c);
+            for (const auto& c : list()->live_streams(category.str())) out.push(c);
         }
         return out;
     }
     std::string live_url(const Json& id, const std::string&) override {
         ensure(false);
         auto n = py_int(id);
-        return n ? list_.live_url(std::to_string(*n)) : std::string();
+        return n ? list()->live_url(std::to_string(*n)) : std::string();
     }
     std::vector<std::string> timeshift_urls(const Json& id, const NaiveTime& start, long long minutes) override {
         ensure(false);
         auto n = py_int(id);
         if (!n) return {};
-        return list_.timeshift_urls(std::to_string(*n), static_cast<std::time_t>(static_cast<long long>(start.timestamp())),
+        return list()->timeshift_urls(std::to_string(*n), static_cast<std::time_t>(static_cast<long long>(start.timestamp())),
                                     static_cast<int>(minutes), static_cast<std::time_t>(static_cast<long long>(wall())));
     }
     std::string server_address() const override { return server; }
@@ -395,9 +396,14 @@ private:
     }
 
     HttpTransport& http_;
-    M3UPlaylist list_;
-    bool loaded_ = false, stale_ = false;
-    double failed_at_ = 0.0;
+    std::shared_ptr<const M3UPlaylist> list() const {
+        std::lock_guard<std::mutex> g(list_mx_);
+        return list_;
+    }
+    mutable std::mutex list_mx_;
+    std::shared_ptr<const M3UPlaylist> list_ = std::make_shared<M3UPlaylist>();
+    std::atomic<bool> loaded_{false}, stale_{false};
+    std::atomic<double> failed_at_{0.0};
     std::mutex load_lock_;
 };
 
