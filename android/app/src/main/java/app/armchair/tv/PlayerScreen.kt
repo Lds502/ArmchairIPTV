@@ -416,7 +416,11 @@ class Playback(ctx: Context, private val m: AppModel, val channel: Channel) {
         if (!holdForPicture) player.volume = 1f
         if (!parked) return
         parked = false
-        if (ts != null) start() else if (parkedAt != 0L) openCatchup(parkedAt) else goLive()      // (a recording still reads ts: catch-up would end it)
+        val kept = ts      // a recording still reads it: catch-up would end that
+        if (kept != null) {
+            start()
+            if (parkedAt != 0L) player.seekTo((parkedAt - kept.windowStartWall()).coerceAtLeast(0)) else player.seekToDefaultPosition()
+        } else if (parkedAt != 0L) openCatchup(parkedAt) else goLive()
     }
 
     private fun start() {
