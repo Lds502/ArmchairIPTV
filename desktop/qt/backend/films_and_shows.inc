@@ -184,8 +184,8 @@ void setup_art() {
     std::string folder = env && *env ? std::string(env) : app_dir() + "/art";
     art_ = std::make_unique<ArtCache>(
         folder,
-        [this, alive = alive_](const std::string& u, const std::string& k, const std::string& p) {
-            post(alive, [this, u, k, p] { on_art(u, k, p); });
+        [this](const std::string& u, const std::string& k, const std::string& p) {
+            post([this, u, k, p] { on_art(u, k, p); });
         },
         12, nullptr, [](const std::string& t) { log_line(t); }, art_http_.get());
     items.set_art(art_.get());
@@ -232,7 +232,7 @@ std::vector<Json> tidy_episode_titles(const Json& eps) const {
 std::vector<Json> mark_episodes(const std::vector<Json>& eps, const Json& show_id) {
     lib::ShowState& st = show_state();
     lib::ResumeStore& res = resume_store();
-    Catalog* cat = catalog();
+    const auto cat = catalog();
     std::string show = py_str(show_id);
     bool has_last = st.has_last(show);
     std::string last = st.last_episode(show);

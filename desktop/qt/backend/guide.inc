@@ -18,7 +18,7 @@ void guide_policy() {
     if (!(mode == "start" || !age || *age > x->cache_ttl)) return;
     set_guide_hold(true);
     QTimer::singleShot(45000, this, [this] { set_guide_hold(false); });
-    std::thread([this, src, x, mode, alive = alive_] {
+    workers_.run([this, src, x, mode] {
         double t0 = mono();
         try {
             x->ensure_loaded(mode == "start");
@@ -28,8 +28,8 @@ void guide_policy() {
         } catch (const std::exception& e) {
             log_line(std::string("guide update at start failed: ") + e.what());
         }
-        post(alive, [this] { set_guide_hold(false); });
-    }).detach();
+        post([this] { set_guide_hold(false); });
+    });
 }
 void refresh_guide(bool clear) {
     std::shared_ptr<Source> src = source_;
@@ -48,7 +48,7 @@ void refresh_guide(bool clear) {
     bump();
     emit toast(qs(msg));
     epg::XmltvGuide* x = src->guide.get();
-    std::thread([this, src, x, clear, row, alive = alive_] {
+    workers_.run([this, src, x, clear, row] {
         std::string note;
         bool ok = true;
         try {
@@ -65,7 +65,7 @@ void refresh_guide(bool clear) {
         char b[16];
         std::strftime(b, sizeof b, "%H:%M", &tm);
         if (ok) note = std::string(clear ? "Cleared and fetched again at " : "Refreshed at ") + b;
-        post(alive, [this, row, note, ok] {
+        post([this, row, note, ok] {
             guide_note_[row] = note;
             if (ok) {
                 model.clearEpg();
@@ -73,7 +73,7 @@ void refresh_guide(bool clear) {
             }
             bump();
         });
-    }).detach();
+    });
 }
 void check_guide_links() {  // each extra guide link is asked whether it answers with a guide
     auto links = split_guide_links(ss_get("armchair/pref_epgextra", ""));
@@ -87,7 +87,7 @@ void check_guide_links() {  // each extra guide link is asked whether it answers
     guide_note_["checkepg"] = "Checking...";
     bump();
     auto http = http_factory_;
-    std::thread([this, links, http, alive = alive_] {
+    workers_.run([this, links, http] {
         std::vector<std::string> bad;
         std::vector<std::string> report;
         auto h = http();
@@ -106,9 +106,9 @@ void check_guide_links() {  // each extra guide link is asked whether it answers
             for (size_t i = 0; i < bad.size(); i++) note += (i ? "; " : "") + bad[i];
         }
         if (note.size() > 90) note = note.substr(0, 90);
-        post(alive, [this, note] {
+        post([this, note] {
             guide_note_["checkepg"] = note;
             bump();
         });
-    }).detach();
+    });
 }

@@ -3,7 +3,7 @@
 
 // ---- favourites and playlists internals ----
 bool toggle_fav(const Json& ch) {
-    Catalog* c = catalog();
+    const auto c = catalog();
     if (!c) return false;
     bool on = c->toggle_favourite(ch);
     std::string key = ch.get("id").dump();
@@ -52,7 +52,7 @@ void check_and_keep(const std::string& pid, const std::string& kind, const std::
     std::string ua = user_agent();
     bool update = !pid.empty();
     std::string pw1 = password, pw2 = py_str(pl.get("password"));
-    run_async([this, st, http, ua, pl, pid, update, pw1, pw2, alive = alive_] {
+    workers_.run([this, st, http, ua, pl, pid, update, pw1, pw2] {
         std::string err, id;
         try {
             ClientDeps d;
@@ -76,7 +76,7 @@ void check_and_keep(const std::string& pid, const std::string& kind, const std::
                         err.replace(at, sec->size(), "***");
             err = "Couldn't sign in: " + err;
         }
-        post(alive, [this, err, id, update] {
+        post([this, err, id, update] {
             if (!err.empty()) {
                 emit setupResult(false, qs(err));
                 return;

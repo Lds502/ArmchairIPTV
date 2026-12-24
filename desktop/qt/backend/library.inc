@@ -138,7 +138,7 @@ bool library_play(const std::string& mode, const std::string& ident, bool from_s
 std::unique_ptr<rec::Taste> taste_;
 std::string taste_pid_;
 std::unique_ptr<rec::MetaCache> meta_c_;
-std::unique_ptr<rec::MetaFetcher> meta_f_;
+std::shared_ptr<rec::MetaFetcher> meta_f_;  // one per playlist
 std::set<std::string> taste_logged_;
 std::string account_, library_, tmdb_note_;
 bool tmdb_warned_ = false;
@@ -164,21 +164,19 @@ rec::MetaCache& meta_cache() {
 std::string meta_key(const std::string& kind, const Json& id) {
     return rec::MetaCache::key(catalog() ? catalog()->pid : std::string(), kind, id);
 }
-rec::MetaFetcher& meta_fetcher() {
+std::shared_ptr<rec::MetaFetcher> meta_fetcher() {
     if (!meta_f_) {
-        meta_f_ = std::make_unique<rec::MetaFetcher>(
-            [this](const Json& item) {
-                Catalog* c = catalog();
-                if (!c) return Json::object();
+        meta_f_ = std::make_shared<rec::MetaFetcher>(
+            [c = catalog()](const Json& item) {
                 return py_str(item.get("kind")) == "series" ? c->series_meta(item) : c->vod_detail(item);
             },
             meta_cache(),
-            [this](const Json& it) {
-                return meta_key(it.get("kind").truthy() ? py_str(it.get("kind")) : "movie", it.get("id"));
+            [pid = catalog()->pid](const Json& it) {
+                return rec::MetaCache::key(pid, it.get("kind").truthy() ? py_str(it.get("kind")) : "movie", it.get("id"));
             });
-        meta_f_->on_idle = [this, alive = alive_](int) { post(alive, [this] { on_recs_ready(); }); };
+        meta_f_->on_idle = [this](int) { post([this] { on_recs_ready(); }); };
     }
-    return *meta_f_;
+    return meta_f_;
 }
 struct RecPlan {
     rec::Profile prof;
@@ -187,13 +185,13 @@ struct RecPlan {
     std::vector<std::string> cats;
     std::string pid;
     std::vector<Json> lost;
+    std::shared_ptr<rec::MetaFetcher> fetcher;
 };
 RecPlan rec_plan(const std::string& sec) {  // everything the background work needs, read here on the window thread
     rec::Taste* t = taste();
     std::string kind = (sec == "movies" || sec == "movie") ? "movie" : "series";
-    meta_cache();
-    meta_fetcher();  // made here, on the window thread, before the worker uses them
     RecPlan p;
+    p.fetcher = meta_fetcher();
     p.prof = t->profile(std::nullopt, kind);
     p.seen = t->seen();
     for (const auto& r : continue_list(sec).items()) p.seen.insert({py_str(r.get("kind")), py_str(r.get("id"))});
@@ -210,15 +208,15 @@ RecPlan rec_plan(const std::string& sec) {  // everything the background work ne
     return p;
 }
 // titles to suggest: from the categories you watch most (or, with none known, the provider's newest), best fit first
-std::vector<Json> recommend_rows(Catalog* cat, const std::string& sec, const RecPlan& plan) {
+std::vector<Json> recommend_rows(Catalog& cat, const std::string& sec, const RecPlan& plan) {
     std::vector<Json> pool;
     for (const auto& cid : plan.cats) {
-        auto v = cat->vod_items(sec, cid);
+        auto v = cat.vod_items(sec, cid);
         if (v.size() > 400) v.resize(400);
         pool.insert(pool.end(), v.begin(), v.end());
     }
     if (pool.empty()) {
-        pool = cat->vod_items(sec, "");
+        pool = cat.vod_items(sec, "");
         if (pool.size() > 600) pool.resize(600);
     }
     rec::MetaCache& cache = meta_cache();
@@ -235,11 +233,11 @@ std::vector<Json> recommend_rows(Catalog* cat, const std::string& sec, const Rec
         // what you watched has no genre or cast on record yet: ask the provider about it, and suggest nothing meanwhile
         log_line("recommendations: no genre or cast known for what you watched yet; asking the provider about " +
                  std::to_string(plan.lost.size()) + " titles");
-        meta_fetcher().submit(plan.lost);
+        plan.fetcher->submit(plan.lost);
         return {};
     }
     auto ranked = rec::rank(pool, plan.prof, plan.seen, meta_of, 80, plan.minrating);
-    meta_fetcher().submit(ranked.second);
+    plan.fetcher->submit(ranked.second);
     log_line("recommendations (" + sec + "): from " + std::to_string(pool.size()) + " titles in " +
              std::to_string(plan.cats.size()) + " categories; " + std::to_string(ranked.second.size()) + " still unknown");
     return ranked.first;
@@ -330,7 +328,7 @@ void note_taste(double pos, double dur, bool force) {
         o.set("kind", Json(kind));
         o.set("id", item.get("id"));
         o.set("ext", item.find("ext") ? item.get("ext") : Json(""));
-        meta_fetcher().submit({o});
+        meta_fetcher()->submit({o});
     }
 }
 
@@ -408,23 +406,23 @@ void run_tmdb_check() {
     tmdb_note_ = "Checking...";
     bump();
     std::string lang = pref("tmdblang");
-    run_async([this, key, lang, alive = alive_] {
+    workers_.run([this, key, lang] {
         QtHttp http;
         tmdb::Tmdb t(key, lang, "", nullptr, nullptr, &http);
         std::string bad = t.check();
-        post(alive, [this, bad] {
+        post([this, bad] {
             tmdb_note_ = bad.empty() ? "The key works" : bad;
             bump();
         });
     });
 }
 void refresh_account() {
-    Catalog* cat = catalog();
+    const auto cat = catalog();
     if (!cat) return;
     account_ = "Checking...";
     bump();
     std::shared_ptr<Source> src = source_;
-    run_async([this, src, alive = alive_] {
+    workers_.run([this, src] {
         Json info = Json::object();
         try {
             info = src->client()->account_info();
@@ -432,26 +430,26 @@ void refresh_account() {
             info = Json::object();
         }
         std::string text = prefs::describe_account(info, wall_now());
-        post(alive, [this, text] {
+        post([this, text] {
             account_ = text;
             bump();
         });
     });
 }
 void run_library_check() {
-    Catalog* cat = catalog();
+    const auto cat = catalog();
     if (!cat) return;
     library_ = "Checking... (this can take a minute)";
     bump();
     std::shared_ptr<Source> src = source_;
-    run_async([this, src, alive = alive_] {
+    workers_.run([this, src] {
         std::string text;
         try {
             text = prefs::describe_library(src->catalog->library_check());
         } catch (const std::exception& e) {
             text = std::string("The check failed: ") + e.what();
         }
-        post(alive, [this, text] {
+        post([this, text] {
             library_ = text;
             bump();
         });
@@ -459,7 +457,7 @@ void run_library_check() {
 }
 // Clear history: what was watched in the chosen time, everywhere it is kept
 void clear_history() {
-    Catalog* cat = catalog();
+    const auto cat = catalog();
     if (!cat || !source_ || !source_->hist) {
         emit toast("Nothing to clear");
         return;

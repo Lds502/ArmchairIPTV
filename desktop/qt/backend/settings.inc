@@ -155,20 +155,21 @@ void apply_prefs() {
     }
 }
 void apply_epg_shift() {
-    Catalog* c = catalog();
+    const auto c = catalog();
     if (!c) return;
     std::string v = ss(epgShift());
-    c->epg_shift = v == "auto" ? std::nullopt : std::optional<double>(std::atoi(v.c_str()) * 60.0);
-    c->auto_shift = std::nullopt;
+    std::optional<double> own, found;
+    if (v != "auto") own = std::atoi(v.c_str()) * 60.0;
     c->note = [](const std::string& t) { log_line(t); };
-    c->on_shift = [this, alive = alive_](double sh) { post(alive, [this, sh] { on_shift_found(sh); }); };
+    c->on_shift = [this](double sh) { post([this, sh] { on_shift_found(sh); }); };
     if (v == "auto") {
         std::string saved = ss_get(auto_key(), "");
         if (!saved.empty()) {
-            c->auto_shift = std::atof(saved.c_str());
+            found = std::atof(saved.c_str());
             log_line("guide: using the earlier XMLTV comparison");
         }
     }
+    c->set_shift(own, found);
 }
 void on_shift_found(double shift) {
     if (!catalog() || ss(epgShift()) != "auto") return;

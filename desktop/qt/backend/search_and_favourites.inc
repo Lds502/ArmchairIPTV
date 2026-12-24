@@ -10,7 +10,6 @@ struct Search {
 };
 Search search_;
 std::atomic<int> search_seq_{0};
-std::mutex search_mx_;
 std::vector<lib_ext> ext_;
 static constexpr int NEWLIST_ROW = -103;
 static std::string hhmm(double t) {
@@ -105,7 +104,7 @@ std::vector<Json> search_rows() {
 }
 // one row per list, ticked where the channel already is, and "New list with this channel"
 std::vector<Json> fav_rows_for(const Json& ch) {
-    Catalog* cat = catalog();
+    const auto cat = catalog();
     std::vector<Json> rows;
     if (!cat) return rows;
     auto have = cat->fav_lists_of(ch);
@@ -128,7 +127,7 @@ std::vector<Json> fav_rows() {
     return (!catalog() || !cur_ || vod_) ? std::vector<Json>{} : fav_rows_for(*cur_);
 }
 void fav_pick(int tid, Json ch) {
-    Catalog* cat = catalog();
+    const auto cat = catalog();
     if (!cat || !ch.is_object()) return;
     auto lists = cat->fav_lists();
     std::string msg;
@@ -148,7 +147,7 @@ void fav_pick(int tid, Json ch) {
     emit playerChanged();
 }
 void fav_sync() {  // keep the star on the channel rows right after a change
-    Catalog* cat = catalog();
+    const auto cat = catalog();
     if (!cat) return;
     favs_.clear();
     for (const auto& id : cat->favourite_ids()) favs_.insert(id.dump());

@@ -16,12 +16,12 @@ void begin_load(const std::string& playlist = "") {
     bool light = lightMode();
     auto http = http_factory_;
     std::string ua = user_agent();
+    imp_on_ = false;
+    imp_text_.clear();
+    imp_frac_ = 0;
+    imp_skip_ = false;
     work("cats", 0, [this, a, playlist, st, cache_dir, light, http, ua](Payload& p) {
         auto t0 = std::chrono::steady_clock::now();
-        imp_on_ = false;
-        imp_text_.clear();
-        imp_frac_ = 0;
-        imp_skip_ = false;
         OpenOptions o;
         o.demo = a.demo && playlist.empty();
         o.server = playlist.empty() ? a.server : "";
@@ -51,8 +51,6 @@ void begin_load(const std::string& playlist = "") {
         give_memory_back();
         log_line("memory after giving it back: " + mem_text());
         Catalog& c = *src->catalog;
-        c.live_fmt = pref("livefmt");
-        c.show_recent = recentRow();
         double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         char buf[64];
         std::snprintf(buf, sizeof buf, "%.1f", secs);
@@ -68,9 +66,11 @@ void first_import(Source& src) {
     auto steps = src.saved->steps();
     size_t total = steps.size() + 2;
     auto say = [this, total](const std::string& text, size_t done) {
-        imp_text_ = text;
-        imp_frac_ = std::min(1.0, static_cast<double>(done) / static_cast<double>(std::max<size_t>(1, total)));
-        QMetaObject::invokeMethod(this, [this] { emit importChanged(); }, Qt::QueuedConnection);
+        post([this, text, done, total] {
+            imp_text_ = text;
+            imp_frac_ = std::min(1.0, static_cast<double>(done) / static_cast<double>(std::max<size_t>(1, total)));
+            emit importChanged();
+        });
     };
     imp_on_ = true;
     say("Getting " + src.name + "...", 0);
@@ -100,10 +100,10 @@ void first_import(Source& src) {
     } catch (...) {
     }
     imp_on_ = false;
-    QMetaObject::invokeMethod(this, [this] { emit importChanged(); }, Qt::QueuedConnection);
+    post([this] { emit importChanged(); });
 }
 void trim_async() {
-    std::thread([] { give_memory_back(); }).detach();
+    workers_.run([] { give_memory_back(); });
 }  // off the window's thread: trimming a big heap takes a moment
 std::string user_agent() const {
     if (!args_.user_agent.empty()) return args_.user_agent;
@@ -112,7 +112,7 @@ std::string user_agent() const {
     return v ? *v : "";
 }
 void set_rows(std::vector<Json> rows) {
-    Catalog* cat = catalog();
+    const auto cat = catalog();
     favs_.clear();
     for (const auto& id : cat->favourite_ids()) favs_.insert(id.dump());
     if (logo_dir_ && logo_dir_->active())
@@ -190,7 +190,7 @@ void on_items(Payload p) {
     if (rows.empty()) {  // nothing selected: no leftover artwork or text
         if (vod_cat_ != FAV_ID && vod_cat_ != CONT_ID && vod_cat_ != REC_ID)
             log_line("empty list: " +
-                     (catalog() && !catalog()->empty_note.empty() ? catalog()->empty_note : std::string("no reason given")));
+                     (catalog() && !catalog()->last_empty_note().empty() ? catalog()->last_empty_note() : std::string("no reason given")));
         detail_id_.clear();
         detail_raw_ = Json::object();
         publish_detail();
@@ -227,28 +227,43 @@ void on_episodes(Payload p) {
     set_status(std::to_string(eps_.size()) + " episodes");
     emit episodesReady(qs(vod_name(series_)), to_list(eps_));
 }
+// Opens `next` in place of the playlist in use. The old one stops asking its provider and is taken apart by a worker, because
+// that waits for its own threads.
+void set_source(std::shared_ptr<Source> next) {
+    src_gen_++;
+    totals_timer_.stop();
+    if (source_) {
+        if (source_->made) source_->made->http->cancel();
+        workers_.run([source = std::move(source_), epg = std::move(fetcher_), week = std::move(week_fetcher_),
+                      meta = std::move(meta_f_)] {});
+    }
+    source_ = std::move(next);
+}
 void on_cats(Payload p) {
-    source_ = p.source;  // the one before it is dropped here, on the window thread
+    set_source(std::move(p.source));
+    catalog()->live_fmt = pref("livefmt");
+    catalog()->show_recent = recentRow();
     sec_cats_["tv"] = p.cats;
     cats_ = p.cats;
     guide_policy();
     initial_ = catalog()->initial_category(static_cast<int>(cats_.size()));
-    Catalog* cat = catalog();
+    const auto cat = catalog();
+    const int gen = src_gen_;
     fetcher_ = std::make_unique<EpgFetcher<std::string, Json>>(
         [cat](const std::string& sid) { return cat->now_next(*Json::parse(sid)); },
-        [this, alive = alive_](const std::string& sid, const Json& info) {
-            post(alive, [this, sid, info] { on_epg(sid, info); });
+        [this, gen](const std::string& sid, const Json& info) {
+            post([this, gen, sid, info] {
+                if (gen == src_gen_) on_epg(sid, info);
+            });
         });
     (void)initial_category_();  // opens the group left open last time now, so the list is drawn with it already open
     week_asked_.clear();
     week_fetcher_ = std::make_unique<EpgFetcher<std::string, Json>>(
-        [this, cat](const std::string& sid) {
-            Json s = *Json::parse(sid);
-            const Json* ch = model.rows().channel(s);
-            return cat->week_progs(ch ? *ch : Json::object());
-        },
-        [this, alive = alive_](const std::string& sid, const Json& info) {
-            post(alive, [this, sid, info] { on_week(sid, info); });
+        [cat](const std::string& ch) { return cat->week_progs(*Json::parse(ch)); },
+        [this, gen](const std::string& ch, const Json& info) {
+            post([this, gen, sid = Json::parse(ch)->get("id").dump(), info] {
+                if (gen == src_gen_) on_week(sid, info);
+            });
         },
         2);
     emit rowsChanged();
@@ -274,21 +289,23 @@ void resume_on_start() {
     play(ch, {ch}, 0, "");
 }
 // how many channels, films and shows the playlist holds, counted last and gently in the background, and kept
-std::atomic<int> src_gen_{0};
+std::atomic<int> src_gen_{0};  // goes up when another playlist is opened
+QTimer totals_timer_;
+int totals_waits_ = 0;
 void warm_totals() {
+    totals_waits_ = 0;
+    totals_timer_.start(45000);
+}
+void count_totals() {
+    if (playing_ && totals_waits_++ < 30) {  // not while something is playing
+        totals_timer_.start(10000);
+        return;
+    }
     std::shared_ptr<Source> src = source_;
     std::string pid = src ? src->pid : "";
     if (!src || pid.empty()) return;
-    int gen = ++src_gen_;
-    run_async([this, src, pid, gen, alive = alive_] {
-        for (int i = 0; i < 45; i++) {
-            std::this_thread::sleep_for(std::chrono::seconds(1));
-            if (gen != src_gen_.load() || shutting_down_) return;
-        }
-        for (int i = 0; i < 30 && playing_; i++) {
-            std::this_thread::sleep_for(std::chrono::seconds(10));
-            if (gen != src_gen_.load() || shutting_down_) return;
-        }  // not while something is playing
+    int gen = src_gen_;
+    workers_.run([this, src, pid, gen] {
         Json got;
         try {
             got = src->catalog->totals();
@@ -297,7 +314,7 @@ void warm_totals() {
             return;
         }
         if (!got.is_object() || gen != src_gen_.load()) return;
-        post(alive, [this, pid, got, gen] {
+        post([this, pid, got, gen] {
             if (gen != src_gen_.load()) return;
             std::string key = "armchair/totals_" + pid;
             bool first = ss_get(key, "").empty();
@@ -315,9 +332,9 @@ void warm_totals() {
     });
 }
 void warm_counts() {
-    Catalog* cat = catalog();
-    Source* src = source_.get();
-    run_async([this, cat, src, alive = alive_] {
+    const auto cat = catalog();
+    const int gen = src_gen_;
+    workers_.run([this, cat, gen] {
         Json counts;
         try {
             counts = cat->live_counts();
@@ -325,8 +342,8 @@ void warm_counts() {
             log_line(std::string("channel counts failed: ") + e.what());
             return;
         }
-        post(alive, [this, src, counts] {
-            if (source_.get() != src) return;
+        post([this, gen, counts] {
+            if (gen != src_gen_) return;
             counts_.clear();
             const Json c = counts;
             for (const auto& kv : c.members()) counts_[kv.first] = static_cast<long long>(kv.second.number());

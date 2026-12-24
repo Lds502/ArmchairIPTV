@@ -46,14 +46,14 @@ void init_system() {
                 store_.set("armchair/afr_undo", v);
                 store_.sync();
             } else
-                post(alive_, [this, v] {
+                post([this, v] {
                     store_.set("armchair/afr_undo", v);
                     store_.sync();
                 });
         });
     std::string saved = ss_get("armchair/afr_undo", "");
     if (!saved.empty())
-        std::thread([a = afr_, saved] { a->restore_saved(saved); }).detach();  // the last run ended with the screen switched
+        workers_.run([a = afr_, saved] { a->restore_saved(saved); });  // the last run ended with the screen switched
     screen_tick_timer_.setInterval(1000);
     connect(&screen_tick_timer_, &QTimer::timeout, this, [this] {
         if (mono() >= screen_until_) screen_tick_timer_.stop();
@@ -95,29 +95,29 @@ void match_rate(double fps) {
     }
     log_line("frame rate " + afr::fmt_g(fps) + ": switching" +
              (delay > 0 ? " after " + std::to_string(delay) + " s" : std::string(" now")));
-    std::thread([this, fps, delay, a = afr_, alive = alive_] {
-        if (delay > 0) std::this_thread::sleep_for(std::chrono::seconds(delay));
+    auto change = [this, fps, a = afr_] {
         std::string msg = a->apply(fps);
         if (msg.empty())
             log_line("frame rate " + afr::fmt_g(fps) +
                      ": nothing changed (no better mode, already on it, or the switch was refused)");
         screen_until_ = mono() + 4;  // the picture and the TV need a moment to settle after a switch
-        post(alive, [this, fps, msg] {
+        post([this, fps, msg] {
             fps_samples_.clear();
             if (!msg.empty()) {
                 log_line("frame rate " + afr::fmt_g(fps) + ": " + msg);
                 emit toast(qs(msg));
             }
         });
-    }).detach();
+    };
+    QTimer::singleShot(delay * 1000, this, [this, change] { workers_.run(change); });
 }
 void screen_back() {
     afr_fps_ = 0;
     if (afr_ && afr_->undo)
-        std::thread([a = afr_] {
+        workers_.run([a = afr_] {
             std::string m = a->restore();
             log_line(m.empty() ? "screen" : m);
-        }).detach();
+        });
 }
 // the video's frame rate, for streams that state none: counts the pictures mpv asked for while the picture's own clock moved on
 double measure_fps() {
@@ -235,7 +235,7 @@ void play_trailer(const std::string& url) {
     YtLogin login = ytdl_login();
     log_line("trailer: checking " + url + " with " + ytdl + (login.name.empty() ? "" : " and " + login.name + "'s login"));
     std::string target = search ? "ytsearch1:" + url.substr(9) : url;
-    run_async([this, url, target, ytdl, login, alive = alive_] {
+    workers_.run([this, url, target, ytdl, login] {
         QProcessEnvironment env =
             QProcessEnvironment::systemEnvironment();  // what an AppImage or Qt sets for itself would confuse yt-dlp's own Python
         for (const char* k : {"LD_LIBRARY_PATH", "LD_PRELOAD", "PYTHONHOME", "PYTHONPATH", "PYTHONNOUSERSITE", "APPDIR",
@@ -258,10 +258,15 @@ void play_trailer(const std::string& url) {
         args << QString::fromStdString(target);
         p.start(QString::fromStdString(ytdl), args);
         p.closeWriteChannel();
+        auto finished = [&] {  // in short waits, so closing the app is not held up
+            for (int waited = 0; waited < 40000 && !shutting_down_; waited += 200)
+                if (p.waitForFinished(200) || p.state() == QProcess::NotRunning) return true;
+            return false;
+        };
         if (!p.waitForStarted(5000)) {
             log_line("trailer: check failed: could not start " + ytdl);
             why = "Could not check the trailer";
-        } else if (!p.waitForFinished(40000)) {
+        } else if (!finished()) {
             p.kill();
             p.waitForFinished(2000);
             why = "YouTube took too long to answer";
@@ -276,7 +281,7 @@ void play_trailer(const std::string& url) {
             } else
                 streams = trailer::streams(out);
         }
-        post(alive, [this, url, why, streams] { on_trailer_checked(url, why, streams); });
+        post([this, url, why, streams] { on_trailer_checked(url, why, streams); });
     });
 }
 static bool trailer_blank(const std::string& s) {
@@ -355,8 +360,9 @@ void remember_resume(bool force = false) {
     note_taste(pos_, dur_, force);
 }
 
-Catalog* catalog() const {
-    return source_ ? source_->catalog.get() : nullptr;
+// Whoever holds the answer keeps the whole playlist: a worker still using it is safe when another one is opened.
+std::shared_ptr<Catalog> catalog() const {
+    return source_ ? std::shared_ptr<Catalog>(source_, source_->catalog.get()) : nullptr;
 }
 std::string ss_get(const std::string& k, const std::string& d) const {
     return store_.get(k, d);
@@ -379,18 +385,9 @@ template <class F> void guarded(const char* where, F&& f) {
         report(where, "unknown error");
     }
 }
-// Run `fn` on another thread; `post` hands the answer back to the window thread (and drops it when the Backend is gone).
-template <class F> void run_async(F&& fn) {
-    std::thread(std::forward<F>(fn)).detach();
-}
-template <class F> void post(const std::shared_ptr<bool>& alive, F&& f) {
-    std::weak_ptr<bool> w = alive;
-    QMetaObject::invokeMethod(
-        this,
-        [w, f = std::forward<F>(f)]() mutable {
-            if (w.lock()) f();
-        },
-        Qt::QueuedConnection);
+// Hands a worker's answer to the window thread. ~Backend joins the workers, so `this` outlives every call.
+template <class F> void post(F&& f) {
+    QMetaObject::invokeMethod(this, std::forward<F>(f), Qt::QueuedConnection);
 }
 void set_status(const std::string& text, bool problem = false) {
     status_ = text;
@@ -398,15 +395,21 @@ void set_status(const std::string& text, bool problem = false) {
     emit statusChanged();
 }
 
-// _work: a thread that builds a Payload; what it throws becomes an "error" (or "setup") answer.
+// _work: a worker that builds a Payload; what it throws becomes an "error" (or "setup") answer. A list or film nobody waits
+// for any more is not fetched, and an answer from a playlist that was closed is dropped.
 template <class F> void work(const std::string& kind, int seq, F fn) {
     pending_++;
     emit loadingChanged();
-    run_async([this, kind, seq, fn, alive = alive_]() mutable {
+    const int gen = src_gen_;
+    (kind == "detail" ? detail_workers_ : workers_).run([this, kind, seq, gen, fn]() mutable {
         Payload p;
         std::string k = kind;
         try {
-            fn(p);
+            const bool stale = kind == "detail" ? seq != detail_seq_ : (kind == "chans" || kind == "items") && seq != seq_;
+            if (stale)
+                k = "stale";
+            else
+                fn(p);
         } catch (const NoPlaylists& e) {
             k = "setup";
             p.text = e.what();
@@ -414,6 +417,9 @@ template <class F> void work(const std::string& kind, int seq, F fn) {
             k = "error";
             p.text = describe_error(e);
         }
-        post(alive, [this, k, seq, p = std::move(p)]() mutable { apply(k, seq, std::move(p)); });
+        const bool own = kind != "cats";
+        post([this, k, seq, gen, own, p = std::move(p)]() mutable {
+            apply(own && gen != src_gen_ ? "stale" : k, seq, std::move(p));
+        });
     });
 }

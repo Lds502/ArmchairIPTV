@@ -75,6 +75,7 @@ void setup_player() {
     once(idle_timer_, 500, [this] { guarded("ended", [&] { maybe_ended(); }); });
     once(trim_timer_, 8000,
          [this] { trim_async(); });  // a few seconds after the player goes idle: memory goes back to the system
+    once(totals_timer_, 45000, [this] { count_totals(); });
     once(history_timer_, HISTORY_AFTER_MS, [this] {
         guarded("history", [&] {
             if (cur_ && playing_ && catalog() && !vod_) catalog()->record_play(*cur_);
@@ -111,10 +112,10 @@ void setup_player() {
         // late frames in a playing video).
         const bool playing = playing_, say = diagnostics();
         if (playing && !say) return;  // nothing to do while a video plays unless the figures are wanted
-        std::thread([playing, say] {
+        workers_.run([playing, say] {
             if (say) log_line("memory: " + mem_text() + (playing ? " (playing)" : " (idle)"));
             if (!playing) give_memory_back();
-        }).detach();
+        });
     });
     mem_timer_.start();
     pos_at_ = mono();
@@ -149,7 +150,7 @@ Json all_prefs() const {
 }
 
 void play(const Json& ch, const std::vector<Json>& rows, int idx, const std::string& cat) {
-    Catalog* c = catalog();
+    const auto c = catalog();
     if (!c) return;
     if (cur_ && !py_eq(cur_->get("id"), ch.get("id"))) prev_ = cur_;
     cur_ = ch;

@@ -78,14 +78,17 @@ double behind_raw() const {
     return std::max(0.0, (mono() - ref_->first) - (pos_ - ref_->second));
 }
 std::set<std::string> week_asked_;
+void ask_week(const Json& sid) {  // by the whole channel: the fetcher's threads cannot read the model
+    const Json* ch = model.rows().channel(sid);
+    if (week_fetcher_ && ch) week_fetcher_->request(ch->dump());
+}
 Json prog_at(const Json& sid, double t) {  // the programme that was on channel sid at time t
     Json best;
     for (const auto& p : model.rows().all_progs(sid))
         if (p.get("start").number() <= t && t < p.get("stop").number() &&
             (best.is_null() || p.get("start").number() < best.get("start").number()))
             best = p;
-    if (best.is_null() && week_fetcher_ && week_asked_.insert(sid.dump()).second)
-        week_fetcher_->request(sid.dump());  // winding back past what is known: ask for the week
+    if (best.is_null() && week_fetcher_ && week_asked_.insert(sid.dump()).second) ask_week(sid);  // winding back past what is known: ask for the week
     return best;
 }
 void archive_play_start(const std::string& url, const std::string& label) {
@@ -101,7 +104,7 @@ void archive_play_start(const std::string& url, const std::string& label) {
 bool archive_play(const Json& ch, double start, double stop, const std::string& name, const std::string& title, double at = 0,
                   std::string label = "", std::optional<double> origin = std::nullopt,
                   std::optional<double> span_end = std::nullopt, bool free = false) {
-    Catalog* cat = catalog();
+    const auto cat = catalog();
     auto urls = cat->catchup_urls(ch, start, stop);
     if (urls.empty()) {
         emit toast("Catch-up is not available here");

@@ -46,6 +46,7 @@
 #include "../core/recommend.h"
 #include "../core/tmdb.h"
 #include "../core/guide_fetch.h"
+#include "workers.h"
 #include "../core/logos.h"
 #include "models.h"
 #include "player.h"
@@ -168,7 +169,7 @@ public:
         connect(
             &model, &ChannelModel::wantWeek, this,
             [this](const QVariant& sid) {
-                if (week_fetcher_) week_fetcher_->request(ss_of(sid));
+                ask_week(from_variant(sid));
             },
             Qt::QueuedConnection);
         connect(this, &Backend::categoriesChanged, this, [this] { emit rowsChanged(); });
@@ -194,11 +195,17 @@ public:
     ~Backend() override {
         shutting_down_ = true;
         stop_system();
+        NetThread::stop();  // no worker is left waiting for an answer
+        search_worker_.stop();
+        detail_workers_.stop();
+        workers_.stop();
         if (player_) player_->shutdown();
         meta_f_.reset();
         fetcher_.reset();
         week_fetcher_.reset();
+        art_.reset();
         source_.reset();
+        QCoreApplication::removePostedEvents(this);  // an answer still queued can hold a playlist, which uses store_
     }
 
 #include "backend/properties.inc"  // The properties the QML reads: settings-backed values, and the TV screens' own state
@@ -252,20 +259,20 @@ public:
     }
     Q_INVOKABLE QVariantList groupContents(const QString& code) { return to_list(group_contents(ss(code))); }
     Q_INVOKABLE void requestLogos(const QString& category_id) {
-        Catalog* cat = catalog();
+        const auto cat = catalog();
         std::string id = ss(category_id);
         if (!cat || id == logos_for_) return;
         logos_for_ = id;
         logos_.clear();
         emit logosChanged();
-        run_async([this, cat, id, alive = alive_] {
+        workers_.run([this, cat, id] {
             std::vector<std::string> icons;
             try {
                 icons = cat->category_logos(id);
             } catch (const std::exception& e) {
                 log_line(std::string("logos failed: ") + e.what());
             }
-            post(alive, [this, id, icons] {
+            post([this, id, icons] {
                 if (id != logos_for_) return;
                 logos_.clear();
                 for (const auto& u : icons) logos_.push_back(qs(u));
@@ -279,7 +286,7 @@ public:
     }
     Q_INVOKABLE void loadChannels(const QString& category_id) {
         guarded("loadChannels", [&] {
-            Catalog* cat = catalog();
+            const auto cat = catalog();
             if (!cat) return;
             cat_ = ss(category_id);
             seq_++;
@@ -387,7 +394,7 @@ public:
         store_.set("armchair/epgshift", ss(name));
         if (ss(name) == "auto" && catalog()) {
             store_.remove(auto_key());
-            catalog()->detecting = false;
+            catalog()->detect_again();
         }
         store_.sync();
         apply_epg_shift();
@@ -839,7 +846,7 @@ public:
                 loadChannels(category_id);
                 return;
             }
-            Catalog* cat = catalog();
+            const auto cat = catalog();
             if (!cat) return;
             seq_++;
             vod_cat_ = id;
@@ -847,37 +854,38 @@ public:
             set_status("Loading...");
             std::string sec = section_;
             std::string real = id == ALL_ID ? "" : id;
+            const std::vector<Json> favids = cat->vod_fav_ids(sec);  // the favourites belong to the window thread
             if (id == REC_ID) {
                 if (!rec_active()) {
-                    work("items", seq_, [cat, sec](Payload& p) { p.favids = cat->vod_fav_ids(sec); });
+                    work("items", seq_, [favids](Payload& p) { p.favids = favids; });
                     return;
                 }
                 RecPlan plan = rec_plan(sec);  // read here; the ranking runs on a thread
-                work("items", seq_, [this, cat, sec, plan](Payload& p) {
-                    p.rows = recommend_rows(cat, sec, plan);
-                    p.favids = cat->vod_fav_ids(sec);
+                work("items", seq_, [this, cat, sec, plan, favids](Payload& p) {
+                    p.rows = recommend_rows(*cat, sec, plan);
+                    p.favids = favids;
                 });
                 return;
             }
             if (id == CONT_ID) {
                 std::vector<Json> rows = continue_list(sec).items();
-                work("items", seq_, [cat, sec, rows](Payload& p) {
+                work("items", seq_, [rows, favids](Payload& p) {
                     p.rows = rows;
-                    p.favids = cat->vod_fav_ids(sec);
+                    p.favids = favids;
                 });
                 return;
             }
             if (id == FAV_ID) {
-                work("items", seq_, [cat, sec](Payload& p) {
-                    p.rows = cat->vod_fav_items(sec);
-                    p.favids = cat->vod_fav_ids(sec);
+                work("items", seq_, [rows = cat->vod_fav_items(sec), favids](Payload& p) {
+                    p.rows = rows;
+                    p.favids = favids;
                 });
                 return;
             }
-            work("items", seq_, [cat, sec, real, id](Payload& p) {
+            work("items", seq_, [cat, sec, real, id, favids](Payload& p) {
                 auto t0 = std::chrono::steady_clock::now();
                 p.rows = cat->vod_items(sec, real);
-                p.favids = cat->vod_fav_ids(sec);
+                p.favids = favids;
                 double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
                 if (took >= 1.0) {
                     char b[96];
@@ -891,7 +899,7 @@ public:
         guarded("setSection", [&] {
             std::string sec = ss(section_q);
             if (sec != "tv" && sec != "movies" && sec != "shows") return;
-            Catalog* cat = catalog();
+            const auto cat = catalog();
             if (!cat) return;
             if (sec == section_ && !cats_.empty()) return;
             section_ = sec;
@@ -929,7 +937,7 @@ public:
     Q_INVOKABLE void toggleVodFavourite(int index) {
         guarded("toggleVodFavourite", [&] {
             const Json* item = items.row(index);
-            Catalog* cat = catalog();
+            const auto cat = catalog();
             if (!item || !cat) return;
             std::string sec = py_str(item->get("kind")) == "movie" ? "movies" : "shows";
             bool on = cat->vod_fav_toggle(sec, *item);
@@ -973,7 +981,7 @@ public:
     Q_INVOKABLE void loadDetail(int index) {
         guarded("loadDetail", [&] {
             const Json* item_p = items.row(index);
-            Catalog* cat = catalog();
+            const auto cat = catalog();
             if (!item_p || !cat) return;
             const Json item = *item_p;
             std::string key = py_str(item.get("kind")) + "|" + item.get("id").dump();
@@ -1007,7 +1015,7 @@ public:
             if (!movie && !tm) return;
             const Json base = detail_raw_;
             std::string mode = pref("tmdbmode");
-            work("detail", 0, [this, cat, item, key, movie, tm, base, mode](Payload& p) {
+            work("detail", ++detail_seq_, [this, cat, item, key, movie, tm, base, mode](Payload& p) {
                 Json got = Json::object();
                 if (movie) {
                     try {
@@ -1027,7 +1035,7 @@ public:
                         got = merged(got, tmdb::merge_detail(merged_in, tmj, mode));
                     } catch (const std::exception& e) {
                         std::string w = e.what();
-                        post(alive_, [this, w] { tmdb_problem(w); });
+                        post([this, w] { tmdb_problem(w); });
                     }
                 }
                 p.obj = got;
@@ -1041,7 +1049,7 @@ public:
     }
     Q_INVOKABLE QString previewUrl(int index) {
         const Json* ch = model.rows().row(index);
-        Catalog* cat = catalog();
+        const auto cat = catalog();
         if (!ch || !cat) return QString();
         return qs(cat->url(ch->get("id")));
     }
@@ -1100,7 +1108,7 @@ public:
     Q_INVOKABLE void openSeries(int index) {
         guarded("openSeries", [&] {
             const Json* item_p = items.row(index);
-            Catalog* cat = catalog();
+            const auto cat = catalog();
             if (!item_p || !cat) return;
             const Json item = *item_p;
             series_ = py_str(item.get("name"));
@@ -1116,7 +1124,7 @@ public:
                 {
                     std::string problem;
                     eps = tmdb_episodes(tm, mode, sitem, eps, problem);
-                    if (!problem.empty()) post(alive_, [this, problem] { tmdb_problem(problem); });
+                    if (!problem.empty()) post([this, problem] { tmdb_problem(problem); });
                 }
                 Json o = Json::object();
                 o.set("id", sid);
@@ -1393,18 +1401,16 @@ public:
                 else
                     props = Json::object();
                 if (!info_busy_.exchange(true)) {
-                    std::thread([this] {
-                        if (!shutting_down_) {
-                            try {
-                                std::string d = player_->stream_props().dump();
-                                std::lock_guard<std::mutex> g(info_mx_);
-                                info_dump_ = d;
-                                info_at_ = mono();
-                            } catch (...) {
-                            }
+                    workers_.run([this] {
+                        try {
+                            std::string d = player_->stream_props().dump();
+                            std::lock_guard<std::mutex> g(info_mx_);
+                            info_dump_ = d;
+                            info_at_ = mono();
+                        } catch (...) {
                         }
                         info_busy_ = false;
-                    }).detach();
+                    });
                 }
             }
             props.set("measured_fps", Json(fps_est_ != 0 ? fps_est_ : measure_fps()));
@@ -1523,7 +1529,7 @@ public:
     bool recording() const { return !rec_.empty(); }
     Q_INVOKABLE void playCatchup(int index, double start, double stop, const QString& title) {
         guarded("playCatchup", [&] {
-            Catalog* cat = catalog();
+            const auto cat = catalog();
             const Json* ch = model.rows().row(index);
             if (!cat || !ch || !Catalog::archive_days(*ch)) {
                 emit toast("This channel has no catch-up");
@@ -1624,7 +1630,7 @@ public:
         });
     }
     Q_INVOKABLE QVariantList favLists() {
-        Catalog* cat = catalog();
+        const auto cat = catalog();
         if (!cat) return {};
         std::vector<Json> out;
         int i = 0;
@@ -1639,7 +1645,7 @@ public:
         return to_list(out);
     }
     Q_INVOKABLE QVariantList favItems(const QString& group) {
-        Catalog* cat = catalog();
+        const auto cat = catalog();
         if (!cat) return {};
         std::vector<Json> out;
         for (const auto& c : cat->fav_channels(ss(group))) {
@@ -1708,7 +1714,7 @@ public:
     }
     Q_INVOKABLE void favDone() {  // the manage screen closed: show the lists as they are now
         guarded("favDone", [&] {
-            Catalog* cat = catalog();
+            const auto cat = catalog();
             if (!cat || section_ != "tv") return;
             std::vector<Json> keep;
             for (const auto& c : cats_)
@@ -1742,17 +1748,13 @@ public:
     }
     // ---- search: channels, films, shows and the guide, in sections ----
     Q_INVOKABLE void warmSearch() {
-        Catalog* cat = catalog();
-        if (cat)
-            std::thread([cat, this] {
-                std::lock_guard<std::mutex> g(search_mx_);
-                cat->warm_search();
-            }).detach();
+        const auto cat = catalog();
+        if (cat) search_worker_.run([cat] { cat->warm_search(); });
     }
     Q_INVOKABLE void searchAll(const QString& query_q, const QString& scope_q = "all") {
         guarded("searchAll", [&] {
             std::string q = py_strip(ss(query_q)), scope = ss(scope_q);
-            Catalog* cat = catalog();
+            const auto cat = catalog();
             bool one = scope == "channels" || scope == "movies" || scope == "shows" || scope == "epg";
             std::vector<std::string> kinds =
                 one ? std::vector<std::string>{scope} : std::vector<std::string>{"channels", "movies", "shows", "epg"};
@@ -1772,8 +1774,7 @@ public:
             search_.pending = std::set<std::string>(kinds.begin(), kinds.end());
             emit searchChanged();
             size_t lim = one ? 200 : 40;
-            std::thread([this, cat, q, kinds, one, lim, seq, alive = alive_] {
-                std::lock_guard<std::mutex> g(search_mx_);  // one at a time: the catalog is not for several threads at once
+            search_worker_.run([this, cat, q, kinds, one, lim, seq] {
                 for (const auto& kind : kinds) {
                     if (seq != search_seq_.load()) return;
                     double t0 = mono();
@@ -1796,14 +1797,14 @@ public:
                     char b[32];
                     std::snprintf(b, sizeof b, "%.2f", mono() - t0);
                     log_line("search " + kind + " '" + q + "': " + std::to_string(rows.size()) + " in " + b + "s");
-                    post(alive, [this, seq, kind, rows = std::move(rows)] {
+                    post([this, seq, kind, rows = std::move(rows)] {
                         if (seq != search_seq_.load()) return;
                         search_.rows[kind] = rows;
                         search_.pending.erase(kind);
                         emit searchChanged();
                     });
                 }
-            }).detach();
+            });
         });
     }
     // Play (or open) a search result: a channel, a programme's channel, a film, or a show's episodes.
@@ -1825,7 +1826,7 @@ public:
     Q_INVOKABLE void openSearchResult(const QString& kind_q, int index) {
         guarded("openSearchResult", [&] {
             std::string kind = ss(kind_q);
-            Catalog* cat = catalog();
+            const auto cat = catalog();
             auto it = search_.rows.find(kind);
             if (!cat || it == search_.rows.end() || index < 0 || index >= static_cast<int>(it->second.size())) return;
             const std::vector<Json> rows = it->second;
@@ -1866,7 +1867,7 @@ public:
     Q_INVOKABLE void search(const QString& query_q) {  // the old single search: the channels that match, as a list
         guarded("search", [&] {
             std::string q = py_strip(ss(query_q));
-            Catalog* cat = catalog();
+            const auto cat = catalog();
             if (q.empty() || !cat) return;
             if (section_ != "tv") {
                 section_ = "tv";
@@ -1939,7 +1940,7 @@ public:
                 begin_load(now);
                 return;
             }
-            source_.reset();
+            set_source(nullptr);
             seq_++;
             cats_.clear();
             sec_cats_.clear();
@@ -2011,7 +2012,8 @@ private:
     QtSettings store_;
     std::shared_ptr<Source> source_;
     std::vector<Json> cats_;
-    int initial_ = 0, pending_ = 0, seq_ = 0;
+    int initial_ = 0, pending_ = 0;
+    std::atomic<int> seq_{0}, detail_seq_{0};  // the newest list and the newest film details asked for
     std::string status_ = "Connecting...", problem_, section_ = "tv", cat_;
     std::map<std::string, std::vector<Json>> sec_cats_;
     std::map<std::string, std::string> open_;
@@ -2025,11 +2027,12 @@ private:
     std::unique_ptr<logos::LogoFolder> logo_dir_;
     std::unique_ptr<EpgFetcher<std::string, Json>> fetcher_, week_fetcher_;
     std::function<std::unique_ptr<HttpTransport>()> http_factory_;
-    std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
     std::atomic<bool> shutting_down_{false};
     mutable std::map<std::string, std::string> pref_cache_;
     QTimer history_timer_;
     bool resumed_ = false, private_ = false, closed_ = false;
+    // Searches run one at a time, and slow film details never hold up a list.
+    Workers workers_, search_worker_{1}, detail_workers_{4};
 
 #include "backend/playback.inc"               // Playback state: what is playing, pausing, seeking, stalls and ending
 #include "backend/guide.inc"                  // The guide: how old it may get, refreshing it, checking extra links
