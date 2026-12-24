@@ -11,6 +11,20 @@ import java.net.Socket
 import java.net.URI
 import java.util.concurrent.Executors
 
+/** Which parts of the channel are still to be fetched: each until it is saved, or has failed [tries] times. */
+class Wanted(private val tries: Int) {
+    private val seen = HashSet<String>()
+    private val failures = HashMap<String, Int>()
+    operator fun contains(u: String) = u !in seen
+    fun done(u: String) { seen += u; failures.remove(u) }
+    /** Whether to try [u] again. */
+    fun failed(u: String): Boolean {
+        val n = (failures[u] ?: 0) + 1
+        if (n < tries) { failures[u] = n; return true }
+        done(u); return false
+    }
+}
+
 /**
  * Rewinding live TV: a small server on this device that follows a live HLS channel, keeps the last
  * [windowMs] of it on disk, and gives the player a playlist that covers all of it. The player then
@@ -20,10 +34,11 @@ import java.util.concurrent.Executors
  * fails and the player falls back to the channel's own address.
  */
 class TimeShift(private val upstream: String, private val windowMs: Long, private val dir: File) {
-    private class Seg(val idx: Long, val url: String, val durMs: Long, val startWall: Long) { @Volatile var file: File? = null }
+    private class Seg(val idx: Long, val durMs: Long, val startWall: Long, val file: File) { val bytes = file.length() }
 
     private val segs = ArrayList<Seg>()
-    private val seen = HashSet<String>()
+    private var bytes = 0L
+    private val wanted = Wanted(3)
     private var nextIdx = 0L
     private var mediaUrl = ""
     private var targetMs = 6000L
@@ -32,6 +47,9 @@ class TimeShift(private val upstream: String, private val windowMs: Long, privat
     private lateinit var server: ServerSocket
     private val pool = Executors.newCachedThreadPool()
     private var upAuth: String? = null
+    @Volatile private var poll: Thread? = null
+    /** The request to the provider being answered now. */
+    @Volatile private var call: okhttp3.Call? = null
 
     val url: String get() = "http://127.0.0.1:${server.localPort}/live.m3u8"
 
@@ -49,7 +67,7 @@ class TimeShift(private val upstream: String, private val windowMs: Long, privat
             if (s == null) { try { Thread.sleep(400) } catch (_: InterruptedException) { return }; continue }
             idx = s.idx + 1
             try {
-                (s.file ?: continue).inputStream().use { i ->
+                s.file.inputStream().use { i ->
                     while (true) { val n = i.read(buf); if (n < 0) break; out.write(buf, 0, n); total += n }
                 }
                 onBytes(total)
@@ -65,21 +83,28 @@ class TimeShift(private val upstream: String, private val windowMs: Long, privat
         mediaUrl = clean; upAuth = basic
         server = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
         pool.execute { acceptLoop() }
-        Thread({ pollLoop() }, "timeshift-poll").apply { isDaemon = true; priority = Thread.NORM_PRIORITY - 1; start() }
+        poll = Thread({ pollLoop() }, "timeshift-poll").apply { isDaemon = true; priority = Thread.NORM_PRIORITY - 1; start() }
         return this
     }
 
     fun stop() {
         running = false
-        try { server.close() } catch (_: Exception) {}
-        pool.shutdownNow()
-        try { dir.deleteRecursively() } catch (_: Exception) {}
+        Thread({
+            try { server.close() } catch (_: Exception) {}
+            poll?.interrupt()
+            call?.cancel()
+            pool.shutdownNow()
+            poll?.join()      // it can still be writing a part
+            dir.deleteRecursively()
+        }, "timeshift-stop").start()
     }
 
     private fun get(u: String): okhttp3.Response {
         val b = Request.Builder().url(u).header("User-Agent", Http.userAgent)
         upAuth?.let { b.header("Authorization", it) }
-        return Http.client.newCall(b.build()).execute()
+        val c = Http.client.newCall(b.build()); call = c
+        if (!running) c.cancel()
+        return c.execute()
     }
 
     // ---- following the channel -------------------------------------------------------------
@@ -127,33 +152,40 @@ class TimeShift(private val upstream: String, private val windowMs: Long, privat
                 l.isNotEmpty() && !l.startsWith("#") -> { found += URI(mediaUrl).resolve(l).toString() to dur; dur = 0 }
             }
         }
-        val fresh = found.filter { it.first !in seen }
+        val fresh = found.filter { it.first in wanted }
         if (fresh.isEmpty()) return
         val now = System.currentTimeMillis()
         // the first batch ends about now; later ones follow on from the last kept part
-        var t = synchronized(segs) { segs.lastOrNull()?.let { it.startWall + it.durMs } } ?: (now - fresh.sumOf { it.second })
-        val added = ArrayList<Seg>()
-        for ((u, d) in fresh) {
-            val s = Seg(nextIdx++, u, d.coerceAtLeast(1000L), t); t += s.durMs
-            seen += u; added += s
-        }
+        var t = synchronized(segs) { segs.lastOrNull()?.let { it.startWall + it.durMs } } ?: (now - fresh.sumOf { it.second.coerceAtLeast(1000L) })
         // fetch before listing, so a part is always there when the player asks for it
-        for (s in added) {
+        for ((u, d) in fresh) {
             if (!running) return
-            val f = File(dir, "${s.idx}.ts")
+            synchronized(segs) { trim() }
+            val dur = d.coerceAtLeast(1000L)
+            val idx = nextIdx
+            val f = File(dir, "$idx.ts")
             try {
-                get(s.url).use { r ->
+                get(u).use { r ->
                     if (!r.isSuccessful) error("HTTP ${r.code}")
                     r.body!!.byteStream().use { i -> f.outputStream().use { o -> i.copyTo(o) } }
                 }
-                s.file = f
-                synchronized(segs) { segs += s; trim() }
-            } catch (e: Exception) { Log.w("Armchair", "timeshift part ${s.idx}: ${e.message}"); f.delete() }
+            } catch (e: Exception) {
+                f.delete()
+                if (!running) return
+                Log.w("Armchair", "timeshift part $idx: ${e.message}")
+                if (wanted.failed(u)) return      // again at the next look, before the parts after it
+                t += dur
+                continue
+            }
+            wanted.done(u); nextIdx++
+            synchronized(segs) { val s = Seg(idx, dur, t, f); segs += s; bytes += s.bytes; trim() }
+            t += dur
         }
     }
 
     private fun trim() {
-        while (segs.size > 2 && segs.sumOf { it.durMs } > windowMs) { val s = segs.removeAt(0); s.file?.delete() }
+        val room = spaceFor(bytes, dir.usableSpace)
+        while (segs.size > 2 && (segs.sumOf { it.durMs } > windowMs || bytes > room)) { val s = segs.removeAt(0); bytes -= s.bytes; s.file.delete() }
     }
 
     // ---- serving the player ----------------------------------------------------------------
@@ -208,6 +240,10 @@ class TimeShift(private val upstream: String, private val windowMs: Long, privat
     }
 
     companion object {
+        /** Always left free: below about this much, Android begins to clear apps' caches, this one among them. */
+        const val SPARE = 500L * 1024 * 1024
+        /** How many bytes of parts to keep, with [kept] kept now and [free] still free on the storage. */
+        fun spaceFor(kept: Long, free: Long): Long = maxOf(0L, kept + free - SPARE)
         /** What a run that was killed left behind: kept rewind parts, and the download kept for recordings. */
         fun leftovers(cacheDir: File): List<File> = listOf("timeshift", "recbuf").flatMap { File(cacheDir, it).listFiles()?.toList() ?: emptyList() }
         fun create(ctx: Context, upstream: String, windowMs: Long): TimeShift =
