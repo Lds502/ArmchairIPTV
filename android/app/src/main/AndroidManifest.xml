@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- saving recordings in a folder the user picks: file access (Android 10 and older ask at run time, 11 and newer through "All files access") -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <application
+        android:label="ArmchairIPTV"
+        android:icon="@drawable/ic_icon_pink"
+        android:banner="@drawable/tvbanner_pink"
+        android:usesCleartextTraffic="true"
+        android:largeHeap="true"
+        android:requestLegacyExternalStorage="true"
+        android:theme="@style/Theme.Armchair">
+        <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustNothing"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode|keyboardHidden|keyboard|navigation">
+        </activity>
+        <activity-alias android:name=".IconPink" android:targetActivity=".MainActivity" android:exported="true"
+            android:enabled="true" android:icon="@drawable/ic_icon_pink" android:banner="@drawable/tvbanner_pink">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".IconMagenta" android:targetActivity=".MainActivity" android:exported="true"
+            android:enabled="false" android:icon="@drawable/ic_icon_magenta" android:banner="@drawable/tvbanner_magenta">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".IconRed" android:targetActivity=".MainActivity" android:exported="true"
+            android:enabled="false" android:icon="@drawable/ic_icon_red" android:banner="@drawable/tvbanner_red">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".IconOrange" android:targetActivity=".MainActivity" android:exported="true"
+            android:enabled="false" android:icon="@drawable/ic_icon_orange" android:banner="@drawable/tvbanner_orange">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".IconYellow" android:targetActivity=".MainActivity" android:exported="true"
+            android:enabled="false" android:icon="@drawable/ic_icon_yellow" android:banner="@drawable/tvbanner_yellow">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".IconLime" android:targetActivity=".MainActivity" android:exported="true"
+            android:enabled="false" android:icon="@drawable/ic_icon_lime" android:banner="@drawable/tvbanner_lime">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".IconGreen" android:targetActivity=".MainActivity" android:exported="true"
+            android:enabled="false" android:icon="@drawable/ic_icon_green" android:banner="@drawable/tvbanner_green">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".IconTeal" android:targetActivity=".MainActivity" android:exported="true"
+            android:enabled="false" android:icon="@drawable/ic_icon_teal" android:banner="@drawable/tvbanner_teal">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".IconCyan" android:targetActivity=".MainActivity" android:exported="true"
+            android:enabled="false" android:icon="@drawable/ic_icon_cyan" android:banner="@drawable/tvbanner_cyan">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".IconSky" android:targetActivity=".MainActivity" android:exported="true"
+            android:enabled="false" android:icon="@drawable/ic_icon_sky" android:banner="@drawable/tvbanner_sky">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".IconBlue" android:targetActivity=".MainActivity" android:exported="true"
+            android:enabled="false" android:icon="@drawable/ic_icon_blue" android:banner="@drawable/tvbanner_blue">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".IconViolet" android:targetActivity=".MainActivity" android:exported="true"
+            android:enabled="false" android:icon="@drawable/ic_icon_violet" android:banner="@drawable/tvbanner_violet">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".IconSilver" android:targetActivity=".MainActivity" android:exported="true"
+            android:enabled="false" android:icon="@drawable/ic_icon_silver" android:banner="@drawable/tvbanner_silver">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+    </application>
+</manifest>
