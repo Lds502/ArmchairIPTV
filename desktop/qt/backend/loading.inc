@@ -235,6 +235,7 @@ void on_cats(Payload p) {
     set_source(std::move(p.source));
     catalog()->live_fmt = pref("livefmt");
     catalog()->show_recent = recentRow();
+    apply_epg_shift();
     sec_cats_["tv"] = p.cats;
     cats_ = p.cats;
     guide_policy();

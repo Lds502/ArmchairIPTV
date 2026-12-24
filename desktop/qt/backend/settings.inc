@@ -161,7 +161,11 @@ void apply_epg_shift() {
     std::optional<double> own, found;
     if (v != "auto") own = std::atoi(v.c_str()) * 60.0;
     c->note = [](const std::string& t) { log_line(t); };
-    c->on_shift = [this](double sh) { post([this, sh] { on_shift_found(sh); }); };
+    c->on_shift = [this, gen = src_gen_.load()](double sh) {
+        post([this, gen, sh] {
+            if (gen == src_gen_) on_shift_found(sh);
+        });
+    };
     if (v == "auto") {
         std::string saved = ss_get(auto_key(), "");
         if (!saved.empty()) {
