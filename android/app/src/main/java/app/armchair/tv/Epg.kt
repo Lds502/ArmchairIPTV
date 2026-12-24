@@ -176,7 +176,10 @@ object Xmltv {
         return ms
     }
 
-    fun parse(input: InputStream, channels: List<Channel>, from: Long, to: Long): EpgIndex {
+    fun parse(input: InputStream, channels: List<Channel>, from: Long, to: Long): EpgIndex =
+        parse(Xml.newPullParser().apply { setInput(input, null) }, channels, from, to)
+
+    fun parse(p: XmlPullParser, channels: List<Channel>, from: Long, to: Long): EpgIndex {
         val wantedIds = HashSet<String>()
         val wantedNames = HashSet<String>()
         for (c in channels) {
@@ -189,8 +192,6 @@ object Xmltv {
         val pool = HashMap<String, String>()
         fun pooled(s: String): String = pool.getOrPut(s) { s }
 
-        val p = Xml.newPullParser()
-        p.setInput(input, null)
         try {
             var ev = p.eventType
             while (ev != XmlPullParser.END_DOCUMENT) {
@@ -211,20 +212,23 @@ object Xmltv {
                         }
                         "programme" -> {
                             val cid = p.getAttributeValue(null, "channel")?.trim()?.lowercase().orEmpty()
-                            val start = Xmltv.time(p.getAttributeValue(null, "start"))?.plus(Xmltv.shiftMs)
-                            val stop = Xmltv.time(p.getAttributeValue(null, "stop"))?.plus(Xmltv.shiftMs)
-                            var title = ""; var desc = ""
-                            while (true) {
-                                ev = p.next()
-                                if (ev == XmlPullParser.END_DOCUMENT || (ev == XmlPullParser.END_TAG && p.name == "programme")) break
-                                if (ev == XmlPullParser.START_TAG) when (p.name) {
-                                    "title" -> if (title.isEmpty()) title = p.nextText().trim()
-                                    "desc" -> if (Xmltv.keepDesc && desc.isEmpty()) desc = p.nextText().trim().take(280)   // long blurbs cost memory on a small stick
+                            // most of a guide is for other channels or other days: only what is kept has its texts read
+                            if (cid in wantedIds || cid in matched) {
+                                val start = Xmltv.time(p.getAttributeValue(null, "start"))?.plus(Xmltv.shiftMs)
+                                val stop = Xmltv.time(p.getAttributeValue(null, "stop"))?.plus(Xmltv.shiftMs)
+                                if (start != null && stop != null && stop > from && start < to) {
+                                    var title = ""; var desc = ""
+                                    while (true) {
+                                        ev = p.next()
+                                        if (ev == XmlPullParser.END_DOCUMENT || (ev == XmlPullParser.END_TAG && p.name == "programme")) break
+                                        if (ev == XmlPullParser.START_TAG) when (p.name) {
+                                            "title" -> if (title.isEmpty()) title = p.nextText().trim()
+                                            "desc" -> if (Xmltv.keepDesc && desc.isEmpty()) desc = p.nextText().trim().take(280)   // long blurbs cost memory on a small stick
+                                        }
+                                    }
+                                    rows.getOrPut(cid) { ArrayList() }.add(Programme(start, stop, pooled(title), pooled(desc)))
                                 }
                             }
-                            if (cid.isNotEmpty() && start != null && stop != null && stop > from && start < to &&
-                                (cid in wantedIds || cid in matched)
-                            ) rows.getOrPut(cid) { ArrayList() }.add(Programme(start, stop, pooled(title), pooled(desc)))
                         }
                     }
                 }
