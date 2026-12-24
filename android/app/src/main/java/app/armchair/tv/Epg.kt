@@ -66,8 +66,7 @@ class EpgIndex(
             val strings = LinkedHashMap<String, Int>()
             fun ix(s: String): Int = strings.getOrPut(s) { strings.size }
             for (l in byId.values) for (p in l) { ix(p.title); ix(p.desc) }
-            val tmp = File(f.path + ".tmp")
-            java.io.DataOutputStream(java.io.BufferedOutputStream(java.io.FileOutputStream(tmp), 64 * 1024)).use { o ->
+            replaceFile(f) { tmp -> java.io.DataOutputStream(java.io.BufferedOutputStream(java.io.FileOutputStream(tmp), 64 * 1024)).use { o ->
                 o.writeInt(MAGIC); o.writeUTF(key)
                 o.writeInt(strings.size); for (s in strings.keys) o.writeUTF(s)
                 o.writeInt(byName.size); for ((k, v) in byName) { o.writeUTF(k); o.writeUTF(v) }
@@ -76,8 +75,7 @@ class EpgIndex(
                     o.writeUTF(id); o.writeInt(l.size)
                     for (p in l) { o.writeLong(p.start); o.writeLong(p.stop); o.writeInt(ix(p.title)); o.writeInt(ix(p.desc)) }
                 }
-            }
-            f.delete(); tmp.renameTo(f)
+            } }
         } catch (e: Exception) {
             android.util.Log.w("Armchair", "guide: could not save the index (${e.javaClass.simpleName})"); f.delete()
         }
@@ -278,7 +276,7 @@ object EpgLoader {
         val age = System.currentTimeMillis() - f.lastModified()
         val stale = force || !f.exists() || age > maxAgeMs
         if (stale) {
-            try { download(url, f) } catch (e: Exception) { if (!f.exists()) throw e }
+            try { download(url, f) } catch (e: Exception) { if (!f.exists() || Thread.currentThread().isInterrupted) throw e }
         }
         // what the index is made from: the downloaded file, the guide settings, and which channels it was matched to
         var sig = channels.size.toLong()
@@ -328,12 +326,10 @@ object EpgLoader {
         val client = Http.client.newBuilder().readTimeout(180, TimeUnit.SECONDS).build()
         val (clean, basic) = splitAuth(url)
         val req = okhttp3.Request.Builder().url(clean).header("User-Agent", Http.userAgent).apply { basic?.let { header("Authorization", it) } }.build()
-        val tmp = File(dest.path + ".part")
         client.newCall(req).execute().use { r ->
             if (!r.isSuccessful) error("Guide: HTTP ${r.code}")
             val body = r.body ?: error("Guide: empty response")
-            body.byteStream().use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
+            replaceFile(dest) { tmp -> body.byteStream().use { i -> tmp.outputStream().use { o -> i.copyTo(o) } } }
         }
-        if (!tmp.renameTo(dest)) { dest.delete(); tmp.renameTo(dest) }
     }
 }

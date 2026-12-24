@@ -41,8 +41,7 @@ object PlaylistCache {
     private fun file(ctx: Context, id: String) = File(ctx.filesDir, "playlist-$id.json")
 
     fun write(ctx: Context, id: String, pl: Playlist) {
-        val tmp = File(file(ctx, id).path + ".part")
-        JsonWriter(tmp.bufferedWriter()).use { w ->
+        replaceFile(file(ctx, id)) { tmp -> JsonWriter(tmp.bufferedWriter()).use { w ->
             w.beginObject()
             w.name("t").value(System.currentTimeMillis())
             w.name("epg").value(pl.epgUrl ?: "")
@@ -54,9 +53,7 @@ object PlaylistCache {
                 w.endArray()
             }
             w.endArray(); w.endObject()
-        }
-        val f = file(ctx, id)
-        if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+        } }
     }
 
     /** The playlist and when it was saved, or null. */

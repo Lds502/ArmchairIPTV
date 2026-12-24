@@ -173,3 +173,14 @@ fun splitAuth(url: String): Pair<String, String?> {
     val basic = "Basic " + android.util.Base64.encodeToString("${u.username}:${u.password}".toByteArray(), android.util.Base64.NO_WRAP)
     return u.newBuilder().username("").password("").build().toString() to basic
 }
+
+/** Has [write] fill a new file that then takes the place of [dest]: two writers of one file cannot mix, and a failed one leaves the old file as it was. */
+fun replaceFile(dest: java.io.File, write: (java.io.File) -> Unit) {
+    // left by a run that was killed
+    dest.parentFile?.listFiles { f -> f.name.startsWith(dest.name) && f.name.endsWith(".part") && System.currentTimeMillis() - f.lastModified() > 86_400_000L }?.forEach { it.delete() }
+    val tmp = java.io.File.createTempFile(dest.name, ".part", dest.parentFile)
+    try {
+        write(tmp)
+        if (!tmp.renameTo(dest)) { dest.delete(); tmp.renameTo(dest) }
+    } finally { tmp.delete() }
+}
