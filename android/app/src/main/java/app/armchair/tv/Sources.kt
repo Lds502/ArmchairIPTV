@@ -4,7 +4,6 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.json.JSONArray
 import java.util.concurrent.TimeUnit
 
 object Http {
@@ -75,32 +74,48 @@ object Xtream {
         return out.distinct()
     }
 
+    private val ROW = setOf("stream_id", "name", "category_id", "stream_icon", "epg_channel_id", "num", "tv_archive", "tv_archive_duration")
+
+    /** Hands each object of a JSON list to [row] as it arrives, with only the fields named in [keys], so the list is never held whole. The map is used again for the next one. */
+    private fun rows(url: String, keys: Set<String>, row: (Map<String, String>) -> Unit) = Http.text(url) { t ->
+        val r = android.util.JsonReader(t)
+        r.isLenient = true
+        val o = HashMap<String, String>()
+        r.beginArray()
+        while (r.hasNext()) {
+            if (r.peek() != android.util.JsonToken.BEGIN_OBJECT) { r.skipValue(); continue }
+            o.clear()
+            r.beginObject()
+            while (r.hasNext()) { val k = r.nextName(); if (k in keys) o[k] = Vod.scalar(r) else r.skipValue() }
+            r.endObject()
+            row(o)
+        }
+    }
+
+    /** One row of get_live_streams; providers send the numbers as numbers or as text. */
+    fun channel(o: Map<String, String>, cats: Map<String, String>, root: String): Channel {
+        fun int(k: String) = o[k]?.trim()?.toDoubleOrNull()?.toInt() ?: 0
+        val id = o["stream_id"].orEmpty()
+        return Channel(
+            id = id,
+            name = o["name"].orEmpty(),
+            group = cats[o["category_id"].orEmpty()] ?: "Other",
+            logo = o["stream_icon"]?.ifBlank { null },
+            url = "$root/$id.m3u8",
+            epgId = o["epg_channel_id"]?.ifBlank { null },
+            streamId = id,
+            num = int("num"),
+            archiveDays = if (int("tv_archive") == 1) int("tv_archive_duration").let { if (it > 0) it else 3 } else 0,
+        )
+    }
+
     fun live(server: String, user: String, pass: String): Playlist {
         val base = server.trim().trimEnd('/')
         fun api(action: String) = "$base/player_api.php?username=$user&password=$pass&action=$action"
         val cats = HashMap<String, String>()
-        val ca = JSONArray(Http.get(api("get_live_categories")))
-        for (i in 0 until ca.length()) {
-            val o = ca.getJSONObject(i)
-            cats[o.optString("category_id")] = o.optString("category_name")
-        }
-        val sa = JSONArray(Http.get(api("get_live_streams")))
-        val out = ArrayList<Channel>(sa.length())
-        for (i in 0 until sa.length()) {
-            val o = sa.getJSONObject(i)
-            val id = o.optString("stream_id")
-            out += Channel(
-                id = id,
-                name = o.optString("name"),
-                group = cats[o.optString("category_id")] ?: "Other",
-                logo = o.optString("stream_icon").ifBlank { null },
-                url = "$base/live/$user/$pass/$id.m3u8",
-                epgId = o.optString("epg_channel_id").ifBlank { null },
-                streamId = id,
-                num = o.optInt("num"),
-                archiveDays = if (o.optInt("tv_archive") == 1) o.optInt("tv_archive_duration").let { if (it > 0) it else 3 } else 0,
-            )
-        }
+        rows(api("get_live_categories"), setOf("category_id", "category_name")) { cats[it["category_id"].orEmpty()] = it["category_name"].orEmpty() }
+        val out = ArrayList<Channel>()
+        rows(api("get_live_streams"), ROW) { out += channel(it, cats, "$base/live/$user/$pass") }
         // (channel numbers are rebased per category when the list is applied: see AppModel.rebaseNums)
         return Playlist(out, "$base/xmltv.php?username=$user&password=$pass")
     }

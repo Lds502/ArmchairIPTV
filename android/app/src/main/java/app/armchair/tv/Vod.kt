@@ -432,7 +432,8 @@ object Vod {
         return heap.sortedByDescending { it.addedTs }
     }
 
-    private fun scalar(r: android.util.JsonReader): String = when (r.peek()) {
+    /** A plain value as text; "" for null, and for a list or an object, which are passed over. */
+    fun scalar(r: android.util.JsonReader): String = when (r.peek()) {
         android.util.JsonToken.STRING, android.util.JsonToken.NUMBER -> r.nextString()
         android.util.JsonToken.BOOLEAN -> r.nextBoolean().toString()
         else -> { r.skipValue(); "" }
