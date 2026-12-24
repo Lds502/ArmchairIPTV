@@ -13,6 +13,7 @@ struct Client : CatalogClient {
     virtual Json authenticate() = 0;
     virtual Json account_info() = 0;
     virtual void clear_list_cache() = 0;
+    virtual void release_lists() {}  // the caller keeps its own copy of the lists: free the memory they take here
     virtual std::string xmltv() = 0;
     virtual std::string server_address() const = 0;
 };
@@ -94,6 +95,7 @@ public:
         return o;
     }
     void clear_list_cache() override { ListCache::clear_list_cache(); }
+    void release_lists() override { release_saved_lists(); }
     void refetch_after(double when) override { set_refetch_after(when); }
 
     Json live_categories() override { return plain_list("get_live_categories"); }
@@ -234,7 +236,7 @@ private:
             log("warning", "xtream " + action + " @ " + server + ": HTTP " + std::to_string(r.status) + " (" + b + " ms)");
         }
         raise_for_status(r);
-        auto data = parse_reply(r);
+        auto data = reply_json(r);
         if (!data) {
             log("warning", "xtream " + action + " @ " + server + ": non-JSON reply (content-type=" +
                                (r.content_type.empty() ? "?" : r.content_type) + ", " + std::to_string(r.body.size()) +
@@ -243,23 +245,9 @@ private:
         }
         if (reply) {
             reply->set = true;
-            reply->resp = r;
+            reply->resp = std::move(r);
         }
         return *data;
-    }
-
-    // r.json(): the text in the declared charset (else UTF-8, a BOM allowed), parsed as JSON.
-    static std::optional<Json> parse_reply(const HttpResponse& r) {
-        std::string text;
-        if (!r.encoding.empty())
-            text = decode_charset(r.body, r.encoding);
-        else {
-            std::string b = r.body;
-            if (b.compare(0, 3, "\xEF\xBB\xBF") == 0) b = b.substr(3);
-            if (!utf8_valid(b)) return std::nullopt;
-            text = b;
-        }
-        return Json::parse(text);
     }
 
     HttpTransport& http_;

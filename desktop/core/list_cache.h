@@ -27,7 +27,7 @@ inline std::string utf8_replace(const std::string& bytes) {
     }
     return valid;
 }
-inline bool utf8_valid(const std::string& bytes) {
+inline bool utf8_valid(std::string_view bytes) {
     for (size_t i = 0; i < bytes.size();) {
         size_t n = utf8_prefix(bytes, i);
         if (!(n > 0 && utf8_complete(bytes, i, n))) return false;
@@ -56,14 +56,14 @@ inline std::string decode_charset(const std::string& body, const std::string& en
 
 // requests' r.json(): the text in the declared charset (else UTF-8, a BOM allowed), parsed as JSON; nothing when it is not.
 inline std::optional<Json> reply_json(const HttpResponse& r) {
+    if (r.encoding == "utf-8" && utf8_valid(r.body)) return Json::parse(r.body);
     std::string text;
     if (!r.encoding.empty())
         text = decode_charset(r.body, r.encoding);
     else {
-        std::string b = r.body;
-        if (b.compare(0, 3, "\xEF\xBB\xBF") == 0) b = b.substr(3);
-        if (!utf8_valid(b)) return std::nullopt;
-        text = b;
+        std::string_view b = r.body;
+        if (b.substr(0, 3) == "\xEF\xBB\xBF") b.remove_prefix(3);
+        return utf8_valid(b) ? Json::parse(b) : std::nullopt;
     }
     return Json::parse(text);
 }
@@ -106,6 +106,19 @@ public:
     void set_refetch_after(double t) {
         std::lock_guard<std::mutex> g(lock_);
         refetch_after_ = t;
+    }
+
+    // Drops from memory every list whose copy is on disk; the next call reads it from there.
+    void release_saved_lists() {
+        std::lock_guard<std::mutex> g(lock_);
+        for (auto it = order_.begin(); it != order_.end();) {
+            auto path = list_file(mem_.at(*it).key);
+            if (path && fsu::exists(*path)) {
+                mem_.erase(*it);
+                it = order_.erase(it);
+            } else
+                ++it;
+        }
     }
 
 protected:
@@ -297,12 +310,12 @@ private:
 
     // The bytes of the reply the list was parsed from, as the provider sent them unless read in a declared non-UTF-8 charset;
     // else the data encoded.
-    static std::string reply_body(const Json& data, const Reply& reply, bool same) {
+    static std::string reply_body(const Json& data, Reply& reply, bool same) {
         if (reply.set && same) {
             std::string enc;
             for (char c : reply.resp.encoding)
                 if (c != '-' && c != '_') enc += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            if (enc.empty() || enc == "utf8" || enc == "utf8sig") return reply.resp.body;
+            if (enc.empty() || enc == "utf8" || enc == "utf8sig") return std::move(reply.resp.body);
             return decode_charset(reply.resp.body, reply.resp.encoding);
         }
         return data.dump();

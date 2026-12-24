@@ -663,7 +663,7 @@ inline std::string html_unescape(const std::string& s) {
     return out;
 }
 // How many bytes starting at i form a good UTF-8 character, or the good beginning of an incomplete one (0: a bad byte).
-inline size_t utf8_prefix(const std::string& b, size_t i) {
+inline size_t utf8_prefix(std::string_view b, size_t i) {
     auto at = [&](size_t k) { return k < b.size() ? static_cast<unsigned char>(b[k]) : 0u; };
     auto cont = [&](size_t k, unsigned lo = 0x80, unsigned hi = 0xBF) { return k < b.size() && at(k) >= lo && at(k) <= hi; };
     unsigned c = at(i);
@@ -682,7 +682,7 @@ inline size_t utf8_prefix(const std::string& b, size_t i) {
     }
     return 0;
 }
-inline bool utf8_complete(const std::string& b, size_t i, size_t n) {
+inline bool utf8_complete(std::string_view b, size_t i, size_t n) {
     unsigned c = static_cast<unsigned char>(b[i]);
     size_t want = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
     return n == want;

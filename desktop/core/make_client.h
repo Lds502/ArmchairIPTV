@@ -116,6 +116,7 @@ public:
     Json authenticate() override { return inner_->authenticate(); }
     Json account_info() override { return inner_->account_info(); }
     void clear_list_cache() override { inner_->clear_list_cache(); }
+    void release_lists() override { inner_->release_lists(); }
     std::string xmltv() override { return inner_->xmltv(); }
     std::string server_address() const override { return inner_->server_address(); }
 

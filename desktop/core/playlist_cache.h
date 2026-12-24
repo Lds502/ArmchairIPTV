@@ -404,16 +404,24 @@ private:
         Hit h = make_hit(key, stamp, rows_in);
         std::string text;
         {
-            Json doc = Json::object();
-            doc.set("v", Json(plc::VERSION));
-            doc.set("t", Json(stamp));
-            doc.set("rows", rows_of(h));
-            text = doc.dump(true);
+            Json head = Json::object();
+            head.set("v", Json(plc::VERSION));
+            head.set("t", Json(stamp));
+            text = head.dump(true);
+            text.back() = ',';
+            text += "\"rows\":[";
+            size_t n = h.pk ? h.pk->size() : h.rows.size();
+            for (size_t i = 0; i < n; i++) {
+                if (i) text += ',';
+                text += (h.pk ? h.pk->at(i) : h.rows.at(i)).dump(true);
+            }
+            text += "]}";
         }
         {
             std::lock_guard<std::recursive_mutex> g(lock_);
             mem_[key] = h;
         }
+        inner_.release_lists();
         std::string path = file_of(key);
         std::string tmp = path + "." + std::to_string(std::hash<std::thread::id>()(std::this_thread::get_id())) + ".tmp";
         if (!fsu::make_dirs(folder_) || !fsu::write(tmp, gz::compress(text)) || !fsu::replace(tmp, path)) {

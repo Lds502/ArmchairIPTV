@@ -1,4 +1,4 @@
-// The saved copy of a playlist's lists: its packed files, and closing a playlist.
+// The saved copy of a playlist's lists: its packed files, what is dropped from memory, and closing a playlist.
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -9,7 +9,11 @@ static int checks = 0, failures = 0;
 #define CHECK(cond) do { checks++; if (!(cond)) { failures++; std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); } } while (0)
 
 struct FakePanel : HttpTransport {
+    bool down = false;
+    int calls = 0;
     HttpResponse get(const std::string&, const Params& params, double, double) override {
+        calls++;
+        if (down) throw NetError("ConnectionError", "refused");
         std::string action;
         for (const auto& p : params)
             if (p.first == "action") action = p.second;
@@ -63,6 +67,22 @@ static void packed_file_is_replaced_and_checked() {
     fsu::write(file.string(), bytes);
     CHECK(!PackedRows::load(file.string(), "tag", nullptr));
 }
+static void lists_survive_an_outage_after_a_save() {
+    fs::path dir = fresh("armchair-test-outage");
+    FakePanel net;
+    XtreamClient x("http://h", "user", "pass", net, (dir / "lists_1.json").string());
+    double now = 1700000000;
+    x.wall = [&] { return now; };
+    CachedClient saved(x, (dir / "saved").string());
+    saved.now = x.wall;
+    CHECK(saved.vod_streams(Json("")).size() == 2);
+    int calls = net.calls;
+    CHECK(x.vod_streams(Json("")).size() == 2);
+    CHECK(net.calls == calls);
+    now += 3600;
+    net.down = true;
+    CHECK(x.vod_streams(Json("")).size() == 2);
+}
 static void closing_does_not_wait_for_the_renewal() {
     fs::path dir = fresh("armchair-test-close");
     MemorySettings settings;
@@ -86,6 +106,7 @@ static void closing_does_not_wait_for_the_renewal() {
 int main() {
     forget_leaves_nothing();
     packed_file_is_replaced_and_checked();
+    lists_survive_an_outage_after_a_save();
     closing_does_not_wait_for_the_renewal();
     std::printf("saved lists: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
