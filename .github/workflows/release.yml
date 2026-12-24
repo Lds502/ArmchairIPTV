@@ -1,0 +1,125 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:   # builds everything as a test, without making a release
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check that the tag and both apps have the same version
+        run: |
+          desktop=$(sed -n 's/.*VERSION = "\([0-9.]*\)".*/\1/p' desktop/core/prefs_data.h | head -1)
+          android=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' android/app/build.gradle.kts)
+          echo "desktop $desktop, android $android, building $GITHUB_REF_NAME"
+          [ -n "$desktop" ] && [ "$desktop" = "$android" ]
+          [ "$GITHUB_REF_TYPE" != tag ] || [ "$GITHUB_REF_NAME" = "v$desktop" ]
+
+  linux:
+    needs: version
+    runs-on: ubuntu-24.04
+    container: ubuntu:22.04   # an old system, so the AppImage also runs on older computers
+    env:
+      FFMPEG_URL: https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-linux64-gpl-shared-8.1.tar.xz
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - run: ln -s "$PWD/desktop" /src && mkdir /work /out
+      - run: bash /src/tools/jammy/step_a.sh
+      - run: bash /src/tools/jammy/step_b.sh
+      - run: bash /src/tools/jammy/step_c.sh
+      - name: Tests
+        run: |
+          export LD_LIBRARY_PATH="/work/prefix/lib:/work/ffmpeg/lib:$(cat /work/qt-prefix.txt)/lib"
+          cmake --build /work/build-app
+          ctest --test-dir /work/build-app --output-on-failure
+      - run: bash /src/tools/jammy/step_d.sh
+      - run: mv /out/ArmchairIPTV-cpp-x86_64.AppImage ArmchairIPTV-linux-x86_64.AppImage
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: ArmchairIPTV-linux-x86_64.AppImage
+          if-no-files-found: error
+
+  windows:
+    needs: version
+    runs-on: windows-2022
+    steps:
+      - run: git config --global core.autocrlf false   # the build scripts need Linux line endings
+      - uses: actions/checkout@v7
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+      - name: Build
+        shell: msys2 {0}
+        working-directory: desktop
+        run: |
+          bash tools/build_windows.sh
+          ls dist/*-setup.exe dist/ArmchairIPTV-windows-x64.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: |
+            desktop/dist/*-setup.exe
+            desktop/dist/ArmchairIPTV-windows-x64.zip
+          if-no-files-found: error
+
+  android:
+    needs: version
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v7
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "8.7"
+          cache-disabled: true
+      - name: Signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > release.jks
+            printf 'storeFile=release.jks\nstorePassword=%s\nkeyAlias=armchair\n' "$KEYSTORE_PASSWORD" > keystore.properties
+          elif [ "$GITHUB_REF_TYPE" = tag ]; then
+            echo "::error::Add the KEYSTORE_BASE64 and KEYSTORE_PASSWORD secrets first. Without the same key each time, people cannot update the app."
+            exit 1
+          else
+            echo "::warning::No signing key: this APK is only for testing."
+          fi
+      - run: gradle testDebugUnitTest assembleRelease
+      - run: mv app/build/outputs/apk/release/app-release.apk ../ArmchairIPTV-android.apk
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android
+          path: ArmchairIPTV-android.apk
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [linux, windows, android]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: files
+          merge-multiple: true
+      - name: Make a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" files/* LICENSE THIRD-PARTY.md --verify-tag --draft --prerelease --generate-notes
