@@ -2,8 +2,8 @@
 // row at a time. A row as a Json value takes about 2 KB; as text about a sixth of that. Rows are only read back for what is on
 // screen.
 #pragma once
+#include <algorithm>
 #include <cstdint>
-#include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <memory>
@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include <vector>
 #include "catalog_logic.h"
+#include "fsutil.h"
 #include "json_value.h"
 
 namespace arm {
@@ -67,11 +68,14 @@ public:
             put64(blob_.size());
             put(blob_.data(), blob_.size());
             if (!f) {
-                std::remove(tmp.c_str());
+                f.close();
+                fsu::remove(tmp);
                 return false;
             }
         }
-        return std::rename(tmp.c_str(), path.c_str()) == 0;
+        if (fsu::replace(tmp, path)) return true;
+        fsu::remove(tmp);
+        return false;
     }
     // nullptr when the file is missing, damaged, or made from another source (`tag`)
     static std::shared_ptr<const PackedRows> load(const std::string& path, const std::string& tag, double* stamp) {
@@ -114,6 +118,7 @@ public:
         p->blob_.resize(nb);
         if (!get(p->blob_.data(), nb)) return nullptr;
         if (p->off_.empty() || p->cat_.size() + 1 != p->off_.size() || p->off_.back() != nb) return nullptr;
+        if (!std::is_sorted(p->off_.begin(), p->off_.end())) return nullptr;
         for (uint32_t c : p->cat_)
             if (c >= np) return nullptr;
         if (stamp) *stamp = st;

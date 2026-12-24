@@ -208,7 +208,7 @@ public:
         for (auto it = std::filesystem::directory_iterator(folder_, ec); !ec && it != std::filesystem::directory_iterator();
              it.increment(ec)) {
             std::string n = it->path().filename().string();
-            if (n.size() > 8 && n.compare(n.size() - 8, 8, ".json.gz") == 0) gone.push_back(it->path());
+            if (ends_with(n, ".json.gz") || ends_with(n, ".json.gz.pk")) gone.push_back(it->path());
         }
         for (const auto& p : gone) std::filesystem::remove(p, ec);
     }
