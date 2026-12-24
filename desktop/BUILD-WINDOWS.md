@@ -11,7 +11,7 @@
 ## Build
 1. Start **MSYS2 UCRT64** from the Start menu (the one with the UCRT64 name, not "MSYS" or "MINGW64").
 2. Update once: `pacman -Syu` (it may ask you to close the window and start it again; do, then run `pacman -Syu` again).
-3. Go to the source folder (a drive appears as `/c/`, `/d/`), for example `cd /c/Users/you/Downloads/armchair-cpp`.
+3. Go to the source folder (a drive appears as `/c/`, `/d/`), for example `cd /c/Users/you/Downloads/armchair/desktop`.
 4. `bash tools/build_windows.sh`
 
 The first run installs the compiler, Qt and libmpv (10 to 20 minutes). The result:

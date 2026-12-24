@@ -2,7 +2,7 @@
 
 CachyOS/Arch: `sudo pacman -S --needed qt6-base qt6-declarative qt6-svg mpv pcre2 zlib cmake gcc pkgconf`
 
-    cd armchair-cpp
+    cd armchair/desktop
     cmake -S . -B build -DARMCHAIR_APP=ON
     cmake --build build -j 2>&1 | tee build.log
     build/armchairiptv --demo --windowed

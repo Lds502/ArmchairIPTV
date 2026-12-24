@@ -1,3 +1,7 @@
 keystore.properties
 *.jks
 *.keystore
+build/
+.gradle/
+.kotlin/
+local.properties
