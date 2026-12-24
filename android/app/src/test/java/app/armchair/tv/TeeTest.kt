@@ -89,6 +89,23 @@ class TeeTest {
         assertEquals("full", said); assertEquals(null, tap.out)
     }
 
+    @Test fun keepsRecentDownloadOnlyWhenAskedAndWithoutRewind() {
+        assertTrue(keepsRecent("on", 0))
+        assertTrue(!keepsRecent("off", 0))
+        assertTrue(!keepsRecent("on", 30))
+    }
+
+    @Test(timeout = 20_000) fun withNothingKeptARecordingStartsFromTheNextDownload() {
+        val all = packets(3000); val tap = RecTap()
+        tap.feed(all, 0, 188 * 1000)
+        val q = ByteQueue(); val file = ByteArrayOutputStream()
+        val writer = thread { writeTap(tap, q, 1_500_000, 500_000, file) { } }
+        while (tap.out == null) Thread.sleep(5)
+        tap.feed(all, 188 * 1000, all.size)
+        q.close(); writer.join()
+        assertArrayEquals(all.copyOfRange(188 * 1000, all.size), file.toByteArray())
+    }
+
     @Test fun startsAtTheKeyFrameThePictureIsOn() {
         fun packet(pid: Int, start: Boolean, key: Boolean, tag: Int) = ByteArray(188) { tag.toByte() }.also {
             it[0] = 0x47; it[1] = ((if (start) 0x40 else 0) or (pid shr 8)).toByte(); it[2] = pid.toByte(); it[3] = 0x30; it[4] = 1; it[5] = if (key) 0x40 else 0

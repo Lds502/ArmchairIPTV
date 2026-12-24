@@ -122,11 +122,15 @@ fun writeTap(tap: RecTap, q: ByteQueue, lead: Long, extra: Long, o: java.io.Outp
     }
 }
 
+/** Whether players keep what they last downloaded. With rewind on, a recording starts from the rewind parts instead. */
+fun keepsRecent(setting: String, rewindMin: Int): Boolean = setting == "on" && rewindMin == 0
+
 /** Gives [tap] somewhere to keep recent download for a recording to start from: memory on a normal box, a few files on a small one (which has no
  *  memory to spare); let go of when [player] is released. */
-fun armRing(ctx: android.content.Context, player: androidx.media3.exoplayer.ExoPlayer, tap: RecTap) {
-    if (Th.lowEnd) tap.disk = DiskRing(java.io.File(ctx.cacheDir, "recbuf/" + System.nanoTime()), 48L * 1024 * 1024)
-    else tap.keep = 40 * 1024 * 1024
+fun armRing(ctx: android.content.Context, m: AppModel, player: androidx.media3.exoplayer.ExoPlayer, tap: RecTap) {
+    val on = keepsRecent(m.ui("prerec", m.prerecDefault), m.uiInt("rewind", 0))
+    if (on && Th.lowEnd) tap.disk = DiskRing(java.io.File(ctx.cacheDir, "recbuf/" + System.nanoTime()), 48L * 1024 * 1024)
+    else if (on) tap.keep = 40 * 1024 * 1024
     player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
         override fun onPlayerReleased(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime) { tap.close() }
     })

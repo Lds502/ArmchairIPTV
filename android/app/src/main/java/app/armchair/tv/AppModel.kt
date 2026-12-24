@@ -125,6 +125,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** Live preview starts on, except on a low-end box, where a second video decoding behind the list makes it stutter. */
     /** On everywhere, small boxes too (they get a short buffer and an SD-sized picture for it); Settings > Live TV > Streaming turns it off. */
     val previewDefault: String get() = "on"
+    /** Off on a small box: it would write every channel watched to its storage as well. */
+    val prerecDefault: String get() = if (lowEnd) "off" else "on"
     var previewCatchup = false
     var handoffOrigin = 0L
     var previewOrigin = 0L
@@ -839,7 +841,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
     fun resetSettings() {
         toggleAutoResume(false); guideHours = 24; store.guideHours = 24
-        for (k in listOf("cset","favrow","recprev","searchprev","savesearch","keepon","recpath","theme","accent","appicon","corners","poster","stream","buffer","skip","aspect","fps","alang","slang","slang2","subs","subsize","subpos","subcolour","subbox","vidclocksize","sortby","favfirst","epgshift","epgdays","epgdesc","epgextra","adecoder","udpproxy","logosprio","logosdir","logosfuzzy","uitrans","reconnect","rewind","surround","ua","clean","vodclean","vodprefixes","vodgroups","preview","menu","previewsize","info","usecustom","cbg","ctext","csurface","caccent","motion","backexit","backfull","backplay","privfav","privcont","private","hudsecs","vidclock","blackswitch","histdelay","skipbtn","skip","recentrow","font","navsound","navvol","histrange","vodview","recdir","decoder","normalise","passthrough","groupby","grouporder","pins","layoutstyle","rowlist","rowtitles","guidelite","guidespan","previewside","reclimit","recommend","interface","touchsize","themeshade","movieinfo","trailers","recrating","listrows","listtext","listwidth","poster","info","tmdb","tmdbmode","tmdbeps","tmdbinfo","tmdblang","exportkey")) store.setPref(k, "")
+        for (k in listOf("cset","favrow","recprev","searchprev","savesearch","keepon","recpath","theme","accent","appicon","corners","poster","stream","buffer","skip","aspect","fps","alang","slang","slang2","subs","subsize","subpos","subcolour","subbox","vidclocksize","sortby","favfirst","epgshift","epgdays","epgdesc","epgextra","adecoder","udpproxy","logosprio","logosdir","logosfuzzy","uitrans","reconnect","rewind","surround","ua","clean","vodclean","vodprefixes","vodgroups","preview","menu","previewsize","info","usecustom","cbg","ctext","csurface","caccent","motion","backexit","backfull","backplay","privfav","privcont","private","hudsecs","vidclock","blackswitch","histdelay","skipbtn","skip","recentrow","font","navsound","navvol","histrange","vodview","recdir","decoder","normalise","passthrough","groupby","grouporder","pins","layoutstyle","rowlist","rowtitles","guidelite","guidespan","previewside","reclimit","prerec","recommend","interface","touchsize","themeshade","movieinfo","trailers","recrating","listrows","listtext","listwidth","poster","info","tmdb","tmdbmode","tmdbeps","tmdbinfo","tmdblang","exportkey")) store.setPref(k, "")
         Th.load(store); uiRev++; refreshRecCats(); reclean()
         clock24 = true; store.clock24 = true; sortAz = false; store.sortAz = false; showAllGroups()
     }

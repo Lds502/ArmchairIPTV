@@ -155,7 +155,7 @@ class Playback(ctx: Context, private val m: AppModel, val channel: Channel) {
             else setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(wrap(androidx.media3.datasource.DefaultDataSource.Factory(ctx)), extractors))
         }
         .build()
-    init { if (adopted == null) { m.taps[player] = tap; if (!channel.vod) armRing(ctx, player, tap) } }
+    init { if (adopted == null) { m.taps[player] = tap; if (!channel.vod) armRing(ctx, m, player, tap) } }
     /** Whether a recording can copy this player's bytes: a live channel read straight from the provider (not a catch-up, a kept window, or a film). */
     fun canTee(): Boolean = !channel.vod && ts == null && origin == 0L && !released && !handed
     /** The rewind copy this screen plays from, when a recording can be made from it. */

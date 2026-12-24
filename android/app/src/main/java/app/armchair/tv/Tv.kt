@@ -815,7 +815,7 @@ private fun LivePreview(m: AppModel, ch: Channel?) {
             // a small box keeps a short buffer for the preview: less memory and less to download while the picture is only a thumbnail
             if (Th.lowEnd) setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(1500, 6000, 800, 1500).build())
         }.build().apply { volume = 1f; trackSelectionParameters = trackSelectionParameters.buildUpon().setMaxVideoSizeSd().build() }      // a small picture needs no more
-            .also { m.taps[it] = tap; armRing(ctx, it, tap) }
+            .also { m.taps[it] = tap; armRing(ctx, m, it, tap) }
     }
     LaunchedEffect(ch?.id, attempt, restartKey) {
         if (player != null && ch?.id == ownedId && attempt == 0) return@LaunchedEffect   // the handed-over player

@@ -218,6 +218,7 @@ fun SettingsScreen(m: AppModel) = WithFs {
             SRow("recfree", "Free space", "How much room is left where recordings are saved.", "info", recInfo.second.ifEmpty { "Reading…" }),
             head("Recording"),
             opt("reclimit", "Stop recordings after", "A recording stops by itself after this long.", "reclimit", "off", RECLIMIT_OPTS),
+            opt("prerec", "Start from the picture", "A recording begins at the moment on screen, not a few seconds later. Keeps up to 40 MB of each live channel. Applies from the next channel.", "prerec", m.prerecDefault, ONOFF),
             SRow("recdelall", "Delete all recordings", "Removes every recording on every storage.", "action", "${m.recFiles.size}", confirm = true, act = { m.recFiles.toList().forEach { m.deleteRec(it) } }))
         "playback" -> listOf(
             head("Player Screen"),
