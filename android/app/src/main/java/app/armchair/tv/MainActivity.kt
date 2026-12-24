@@ -96,6 +96,8 @@ class MainActivity : ComponentActivity() {
     /** The launcher icon follows the theme (Settings > Appearance > App icon colour), changed when the app is left. */
     override fun onStop() { super.onStop(); updateIcon(); model.appLeft() }
     override fun onStart() { super.onStart(); model.appBack() }
+    /** Leaving with Back would end a recording: the app stays open behind the home screen instead. */
+    override fun finish() { if (model.recording.isEmpty() || !moveTaskToBack(true)) super.finish() }
     override fun onPause() { super.onPause(); updateIcon() }
     private fun updateIcon() {
         val pick = model.ui("appicon", "theme")
