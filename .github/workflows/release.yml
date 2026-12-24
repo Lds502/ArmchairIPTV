@@ -89,12 +89,17 @@ jobs:
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}   # only if it differs from KEYSTORE_PASSWORD
         run: |
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ]; then
             echo "$KEYSTORE_BASE64" | base64 --decode > release.jks
-            printf 'storeFile=release.jks\nstorePassword=%s\nkeyAlias=armchair\n' "$KEYSTORE_PASSWORD" > keystore.properties
+            key_password=${KEY_PASSWORD:-$KEYSTORE_PASSWORD}
+            # a backslash has to be doubled in a .properties file
+            printf 'storeFile=release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+              "${KEYSTORE_PASSWORD//\\/\\\\}" "$KEY_ALIAS" "${key_password//\\/\\\\}" > keystore.properties
           elif [ "$GITHUB_REF_TYPE" = tag ]; then
-            echo "::error::Add the KEYSTORE_BASE64 and KEYSTORE_PASSWORD secrets first. Without the same key each time, people cannot update the app."
+            echo "::error::Add the KEYSTORE_BASE64, KEYSTORE_PASSWORD and KEY_ALIAS secrets first. Without the same key each time, people cannot update the app."
             exit 1
           else
             echo "::warning::No signing key: this APK is only for testing."
