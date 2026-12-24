@@ -1,0 +1,19 @@
+# The code style: 4 spaces, lines up to 130 characters, `public:` level with `class`.
+# Format with:  clang-format -i qt/*.h app/main.cpp   (the .inc files:  clang-format -i --assume-filename=x.h qt/backend/*.inc)
+BasedOnStyle: LLVM
+IndentWidth: 4
+ColumnLimit: 130
+AccessModifierOffset: -4
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLoopsOnASingleLine: true
+AllowShortLambdasOnASingleLine: All
+AllowShortCaseLabelsOnASingleLine: true
+PointerAlignment: Left
+SortIncludes: Never
+ReflowComments: true
+SpacesBeforeTrailingComments: 2
+AlignTrailingComments: true
+StatementMacros: [Q_OBJECT]
+BreakStringLiterals: false
+FixNamespaceComments: false

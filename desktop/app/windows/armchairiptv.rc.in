@@ -1,0 +1,23 @@
+#include <winuser.h>
+1 ICON "@ARM_WIN_DIR@/armchairiptv.ico"
+1 RT_MANIFEST "@ARM_WIN_DIR@/armchairiptv.manifest"
+1 VERSIONINFO
+FILEVERSION @ARM_VER_COMMA@
+PRODUCTVERSION @ARM_VER_COMMA@
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "ArmchairIPTV"
+      VALUE "ProductName", "ArmchairIPTV"
+      VALUE "FileVersion", "@ARM_VER@"
+      VALUE "ProductVersion", "@ARM_VER@"
+      VALUE "OriginalFilename", "armchairiptv.exe"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END
