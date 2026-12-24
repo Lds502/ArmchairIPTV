@@ -309,7 +309,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 if (pbk != null) Recorder.tee(pbk, f, limit) { recBytes = it } else if (shift != null) Recorder.fromShift(onScreen!!, shift, f, limit) { recBytes = it } else Recorder.run(this@AppModel, c, f, limit) { recBytes = it }
             }
             catch (e: kotlinx.coroutines.CancellationException) { }
-            catch (e: Exception) { android.util.Log.w("Rec", "failed: ${e.message}"); recNote = "Recording failed: ${e.message}" }
+            catch (e: Exception) { android.util.Log.w("Rec", "failed: ${e.message}"); val t = "Recording stopped: ${e.message}"; if (playing != null) recNote = t else toast(t) }
             finally {
                 withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { rec.file?.let { if (it.exists() && it.length() < 1024) it.delete() } }
                 recording.remove(c.id); refreshRecs()

@@ -31,6 +31,30 @@ import java.util.*
 
 val RECLIMIT_OPTS = listOf("off" to "Until I stop it", "30" to "30 minutes", "60" to "1 hour", "120" to "2 hours", "180" to "3 hours", "240" to "4 hours")
 
+/** A recording's file. It ends the recording with [IOException] while the storage still has a little room: a full one stops other apps, and the box, from working.
+ *  What was written stays. */
+class RoomStream(private val free: () -> Long, open: () -> java.io.OutputStream) : java.io.OutputStream() {
+    private var sinceLook = 0L
+    init { if (low(START)) throw java.io.IOException("not enough free space, it needs ${START shr 20} MB") }
+    private val out = open()
+    // (0 is what a storage that does not say answers)
+    private fun low(needed: Long) = free() in 1 until needed
+    override fun write(b: Int) = write(byteArrayOf(b.toByte()))
+    override fun write(b: ByteArray, off: Int, len: Int) {
+        sinceLook += len
+        if (sinceLook >= EVERY) { sinceLook = 0L; if (low(LEFT)) throw java.io.IOException("the storage is full. What was recorded is saved") }
+        out.write(b, off, len)
+    }
+    override fun flush() = out.flush()
+    override fun close() = out.close()
+    companion object {
+        private const val MB = 1024L * 1024
+        const val START = 200 * MB
+        const val LEFT = 100 * MB
+        const val EVERY = 16 * MB
+    }
+}
+
 /** Records a live stream straight to a file in the app's storage (Android/data/app.armchair.tv/files/Recordings). */
 object Recorder {
     /** Where new recordings go: the storage chosen in Settings, or the first one if that is gone. */
@@ -68,12 +92,14 @@ object Recorder {
         else -> "$b B"
     }
 
+    private fun file(out: File) = java.io.BufferedOutputStream(RoomStream({ out.parentFile!!.usableSpace }) { java.io.FileOutputStream(out) }, 256 * 1024)
+
     /** Records from the rewind copy the player is playing from: from the part on screen now, on to each new one. */
     suspend fun fromShift(pb: Playback, ts: TimeShift, out: File, limitMin: Int, onBytes: (Long) -> Unit) {
         val wall = pb.wall()
         val end = if (limitMin > 0) System.currentTimeMillis() + limitMin * 60_000L else Long.MAX_VALUE
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            java.io.BufferedOutputStream(java.io.FileOutputStream(out), 256 * 1024).use { o ->
+            file(out).use { o ->
                 ts.copyFrom(wall, o, onBytes) { !isActive || System.currentTimeMillis() >= end }
             }
         }
@@ -93,7 +119,7 @@ object Recorder {
         val q = ByteQueue()
         val bytes = java.util.concurrent.atomic.AtomicLong()
         val writer = launch(Dispatchers.IO) {
-            java.io.BufferedOutputStream(java.io.FileOutputStream(out), 256 * 1024).use { o -> writeTap(pb.tap, q, lead, extra, o) { bytes.set(it) } }
+            file(out).use { o -> writeTap(pb.tap, q, lead, extra, o) { bytes.set(it) } }
         }
         try {
             while (writer.isActive && System.currentTimeMillis() < end) {
@@ -118,7 +144,7 @@ object Recorder {
         Http.client.newBuilder().readTimeout(30, java.util.concurrent.TimeUnit.SECONDS).build().newCall(req).execute().use { r ->
             if (!r.isSuccessful) error("HTTP ${r.code}")
             val src = r.body?.byteStream() ?: error("empty")
-            out.outputStream().use { o ->
+            file(out).use { o ->
                 val buf = ByteArray(64 * 1024); var total = 0L
                 while (isActive && System.currentTimeMillis() < end) {
                     val n = src.read(buf); if (n < 0) break
