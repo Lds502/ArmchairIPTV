@@ -14,8 +14,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -415,12 +417,15 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         else -> e.message ?: e.javaClass.simpleName
     }
 
+    private val loadJob = Latest()
+    private val epgJob = Latest()
+
     /** Fetch the playlist; a timeout is tried once more, as a first request often wakes a slow server. */
     private suspend fun fetch(s: Saved): Playlist {
         var last: Exception? = null
         for (attempt in 1..2) {
             try {
-                val pl = withContext(Dispatchers.IO) {
+                val pl = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
                     when (s.kind) {
                         "xtream" -> Xtream.live(s.server, s.user, s.pass)
                         "stalker" -> Stalker.load(s.server, s.user)
@@ -541,6 +546,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun resetSession() {
+        epgJob.cancel(); guideHold = false; importing = false
         playing = null; settingsOpen = false; recOpen = false; searchOpen = false; episodesFor = null; infoItem = null; resumeAsk = null
         vodCats = emptyList(); vodItems = emptyList(); vodKind = ""
         epg = null; epgStatus = ""; tGuide = 0; row = 0; level = 1; railIndex = 1; section = "tv"; guideFull = false; query = ""
@@ -552,7 +558,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         resetSession()
         currentLogin = s.toLogin(); activeId = s.id; store.setActiveId(s.id)
         loading = true; error = null
-        viewModelScope.launch {
+        loadJob.start(viewModelScope) {
             val cached = if (force) null else withContext(Dispatchers.IO) { PlaylistCache.read(getApplication(), s.id) }
             if (cached != null) {
                 apply(s, cached.first, prepare(cached.first)); countContents(s, raw.size); loggedIn = true; loading = false
@@ -562,15 +568,21 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                         val pl = fetch(s)
                         withContext(Dispatchers.IO) { PlaylistCache.write(getApplication(), s.id, pl) }
                         val pre = prepare(pl)
-                        if (activeId == s.id) { raw = pre.first; channels = pre.second; loadEpg(s.epg.ifBlank { pl.epgUrl }, force = false) }
+                        val changed = withContext(Dispatchers.Default) { pl != cached.first }
+                        if (activeId == s.id) {
+                            raw = pre.first; channels = pre.second
+                            if (changed) { epgJob.join(); loadEpg(s.epg.ifBlank { pl.epgUrl }, force = false) }      // a guide being downloaded is let finish
+                        }
                     } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { }
                 }
-                return@launch
+                return@start
             }
             try {
                 val pl = fetch(s)
                 withContext(Dispatchers.IO) { PlaylistCache.write(getApplication(), s.id, pl) }
-                apply(s, pl, prepare(pl)); loggedIn = true
+                val pre = prepare(pl)
+                if (activeId != s.id) return@start
+                apply(s, pl, pre); loggedIn = true
                 if (!force) firstSetup(s) else warmLists(s.toLogin())
                 countContents(s, raw.size)
                 if (resume) lastKey?.let { k -> channels.firstOrNull { it.key == k }?.let { playFrom(it, channels) } }
@@ -612,7 +624,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 importText = st.first; importFrac = 0.1f + 0.9f * i / steps.size
                 try { st.second() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Throwable) { }
             }
-        } finally { importing = false }
+        } finally { if (activeId == s.id) importing = false }
     }
 
     /** A playlist just added or reloaded: the film and show groups are fetched now, in the background, so those screens open at once the first time. */
@@ -667,13 +679,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 setupOpen = false
                 if (!editing || d.id == activeId) {
                     val pre = prepare(pl)
+                    loadJob.take(currentCoroutineContext().job)
                     resetSession(); apply(d, pl, pre); loggedIn = true; loading = false; error = null; playlistsOpen = false
                     if (!editing) firstSetup(d) else warmLists(d.toLogin())      // a new playlist: everything is fetched and kept now, behind a progress screen
                     countContents(d, raw.size)
                 }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e
-            } catch (e: Exception) { setupMsg = friendly(e); loading = false; if (!loggedIn) error = friendly(e) }
-            setupBusy = false
+            } catch (e: Exception) { setupMsg = friendly(e); loading = false; if (!loggedIn) error = friendly(e)
+            } finally { setupBusy = false }
         }
     }
 
@@ -684,7 +697,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (id == activeId) {
             val next = playlists.firstOrNull()
             if (next != null) activate(next)
-            else { resetSession(); channels = emptyList(); loggedIn = false; currentLogin = null; activeId = null; store.setActiveId(null) }
+            else { loadJob.cancel(); resetSession(); channels = emptyList(); loggedIn = false; currentLogin = null; activeId = null; store.setActiveId(null) }
         }
         if (playlists.isEmpty()) { playlistsOpen = false; setupOpen = false; settingsOpen = false }   // back to the first-run "add your playlist" screen
     }
@@ -948,17 +961,19 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val own = url
         // the playlist's own guide, then Settings > Guide > Extra guide links
         val url = (splitGuideUrls(own) + splitGuideUrls(ui("epgextra", "")).filter { it !in own.orEmpty() }).joinToString(" ").ifBlank { null }
-        if (url.isNullOrBlank()) { epgStatus = "No guide address from this provider"; return }
+        epgJob.cancel()
+        if (url.isNullOrBlank()) { guideHold = false; epgStatus = "No guide address from this provider"; return }
         // At start-up a guide that is due (or "every time the app starts", or none yet) downloads while the splash screen waits, for up to 45 s
         val hold = splash && (force || EpgLoader.due(getApplication(), url, guideHours * 3_600_000L))
-        if (hold) { guideHold = true; viewModelScope.launch { kotlinx.coroutines.delay(45_000L); guideHold = false } }
+        guideHold = hold
+        if (hold) { viewModelScope.launch { kotlinx.coroutines.delay(45_000L); guideHold = false } }
         epgStatus = "Guide: loading…"
-        viewModelScope.launch {
+        epgJob.start(viewModelScope) {
             try {
                 // let the first screens draw before the heavy guide parse starts, and keep it off the UI's CPU share
                 if (!force && !hold) kotlinx.coroutines.delay(if (EpgLoader.hasSavedIndex(getApplication())) 700L else 2500L)   // a saved index loads in a second, so there is little to wait out
                 val chs = channels
-                val idx = withContext(Dispatchers.IO) {
+                val idx = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
                     val t = Thread.currentThread(); val old = t.priority
                     t.priority = Thread.MIN_PRIORITY
                     try { EpgLoader.load(getApplication(), url, chs, force, guideHours * 3_600_000L) } finally { t.priority = old }
@@ -966,11 +981,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 quiet(1200L)   // the rows redraw with the guide: not in the middle of a scroll
                 epg = idx
                 epgStatus = "Guide: ${idx.channelCount} channels"
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e
             } catch (e: Exception) {
                 epgStatus = "Guide unavailable: ${e.message ?: e.javaClass.simpleName}"
-            } finally {
-                if (hold) guideHold = false
             }
+            guideHold = false
         }
     }
 
@@ -1329,7 +1344,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
     /** Reads the whole list from the provider, and keeps it (packed small in memory, and in a file for the next start). */
     private suspend fun vodFetch(l: Login, kind: String): VodCompact {
-        val c = withContext(Dispatchers.IO) {
+        val c = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
             // a background job: the keyboard and the lists come first on a small box
             val tp = Thread.currentThread(); val was = tp.priority
             try {
