@@ -1,8 +1,8 @@
-// The saved copy of a playlist's lists: its packed files.
+// The saved copy of a playlist's lists: its packed files, and closing a playlist.
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
-#include "../core/clients.h"
-#include "../core/playlist_cache.h"
+#include "../core/open_source.h"
 using namespace arm;
 namespace fs = std::filesystem;
 static int checks = 0, failures = 0;
@@ -63,10 +63,30 @@ static void packed_file_is_replaced_and_checked() {
     fsu::write(file.string(), bytes);
     CHECK(!PackedRows::load(file.string(), "tag", nullptr));
 }
+static void closing_does_not_wait_for_the_renewal() {
+    fs::path dir = fresh("armchair-test-close");
+    MemorySettings settings;
+    OpenOptions o;
+    o.server = "http://h";
+    o.user = "user";
+    o.password = "pass";
+    o.cache_root = dir.string();
+    o.deps.new_http = [] { return std::make_unique<FakePanel>(); };
+    o.deps.settings = &settings;
+    auto first = open_source(settings, o);
+    first->catalog->vod_items("movies", "");
+    first.reset();
+    auto again = open_source(settings, o);
+    CHECK(again->renewer.joinable());
+    auto t0 = std::chrono::steady_clock::now();
+    again.reset();
+    CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(1));
+}
 
 int main() {
     forget_leaves_nothing();
     packed_file_is_replaced_and_checked();
+    closing_does_not_wait_for_the_renewal();
     std::printf("saved lists: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

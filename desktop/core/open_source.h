@@ -35,6 +35,7 @@ struct Source {
     std::thread renewer;
     Client* client() { return demo ? static_cast<Client*>(demo.get()) : static_cast<Client*>(made->client.get()); }
     ~Source() {
+        if (saved) saved->stop();
         if (renewer.joinable()) renewer.join();
         catalog.reset();
         guide.reset();

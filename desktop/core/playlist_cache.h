@@ -4,6 +4,7 @@
 #include <memory>
 #include <cstdio>
 #include <chrono>
+#include <condition_variable>
 #include <atomic>
 #include <filesystem>
 #include <functional>
@@ -188,13 +189,25 @@ public:
 
     std::thread refresh_in_background(bool force = false, double delay = 3.0, std::function<void(int)> done = nullptr) {
         return std::thread([this, force, delay, done] {
-            if (delay > 0) std::this_thread::sleep_for(std::chrono::duration<double>(delay));
+            {
+                std::unique_lock<std::mutex> g(stop_mx_);
+                if (stop_cv_.wait_for(g, std::chrono::duration<double>(delay), [this] { return stopped_; })) return;
+            }
             try {
-                int n = refresh(force);
-                if (done) done(n);
+                int n = refresh(force, nullptr, [this] { return stopped(); });
+                if (done && !stopped()) done(n);
             } catch (...) {
             }  // an unreadable saved file ends this run, as the thread dying does in Python
         });
+    }
+
+    // Ends a background refresh at its next step; the caller joins its thread.
+    void stop() {
+        {
+            std::lock_guard<std::mutex> g(stop_mx_);
+            stopped_ = true;
+        }
+        stop_cv_.notify_all();
     }
 
     void forget() {
@@ -268,6 +281,13 @@ private:
         if (!tag.empty()) h.pk->save(file_of(key) + ".pk", tag, h.t);
     }
     bool busy_ = false;
+    std::mutex stop_mx_;
+    std::condition_variable stop_cv_;
+    bool stopped_ = false;
+    bool stopped() {
+        std::lock_guard<std::mutex> g(stop_mx_);
+        return stopped_;
+    }
 
     static std::string exc_name(const std::exception& e) {
         if (auto* n = dynamic_cast<const NetError*>(&e)) return n->kind;
