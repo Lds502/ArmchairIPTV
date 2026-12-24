@@ -10,12 +10,19 @@
 #include "../core/search.h"
 #include "../core/xmltv.h"
 #include "../core/timeutil.h"
+#include "../core/catalog_logic.h"
 using namespace arm;
 
 static int failures = 0, checks = 0;
 #define CHECK(cond) do { checks++; if (!(cond)) { failures++; std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); } } while (0)
 #define CHECK_EQ(a, b) do { checks++; auto _a = (a); auto _b = (b); if (!(_a == _b)) { failures++; std::printf("FAIL %s:%d  %s != %s\n", __FILE__, __LINE__, #a, #b); } } while (0)
 
+static void test_ids() {
+    IdSet s;
+    CHECK(s.add(Json(1)) && !s.add(Json(1.0)) && !s.add(Json(true)));
+    CHECK(s.add(Json("1")) && s.has(Json("1")) && !s.has(Json("2")));
+    CHECK(s.add(*Json::parse("[1]")) && !s.add(*Json::parse("[1.0]")) && s.add(*Json::parse("[2]")));
+}
 static void test_time() {
     CHECK_EQ(parse_xmltv_time("19700101000000 +0000"), 0 + 0);        // epoch parses to 0, same as "not a time"
     CHECK_EQ(parse_xmltv_time("20000101000000 +0000"), 946684800);
@@ -170,6 +177,7 @@ static void test_net() {
 int main() {
     test_net();
     test_time();
+    test_ids();
     test_json();
     test_table();
     test_search();

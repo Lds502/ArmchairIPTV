@@ -8,6 +8,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <unordered_map>
 #include "catalog_logic.h"
 #include "packed_rows.h"
 #include "stores.h"
@@ -248,7 +249,7 @@ public:
         if (live_idx_ && now - live_idx_time_ < 600) return live_idx_;
         const std::map<std::string, std::string> cats = cat_names();
         auto out = std::make_shared<LiveIndex>();
-        std::vector<std::pair<std::string, std::vector<size_t>>> by_cat;  // category id -> positions in *out
+        std::unordered_map<std::string, std::vector<size_t>> by_cat;  // category id -> positions in *out
         Json rows = client.live_streams(Json());
         for (const auto& row : rows_of(rows)) {
             Json ch = chan_of(row);
@@ -259,14 +260,7 @@ public:
             ch.set("cat", it == cats.end() ? std::string() : it->second);
             size_t pos = out->size();
             out->push_back({py_lower(ch.get("name").str()), ch});
-            bool found = false;
-            for (auto& g : by_cat)
-                if (g.first == catid) {
-                    g.second.push_back(pos);
-                    found = true;
-                    break;
-                }
-            if (!found) by_cat.push_back({catid, {pos}});
+            by_cat[catid].push_back(pos);
         }
         for (auto& g : by_cat) {  // numbers as the category list shows them
             std::vector<Json> chans;
@@ -372,15 +366,17 @@ public:
                 if (cats.truthy())
                     for (const auto& x : cats.items())
                         if (x.is_object()) cat_ids.push_back(py_str(or_(x.get("category_id"), Json(""))));
-                std::vector<Json> uni;
+                IdSet in_whole, uni;
+                for (auto& id : whole) in_whole.add(id);
+                size_t by_category = 0, only = 0;
                 for (auto& cid : cat_ids)
                     for (auto& id : ids(full(Json(cid)), sp.key))
-                        if (!has_id(uni, id)) uni.push_back(id);
-                size_t only = 0;
-                for (auto& id : uni)
-                    if (!has_id(whole, id)) only++;
+                        if (uni.add(id)) {
+                            by_category++;
+                            if (!in_whole.has(id)) only++;
+                        }
                 out.set(sp.name, obj({{"all", Json(static_cast<int64_t>(whole.size()))},
-                                      {"by_category", Json(static_cast<int64_t>(uni.size()))},
+                                      {"by_category", Json(static_cast<int64_t>(by_category))},
                                       {"only_in_categories", Json(static_cast<int64_t>(only))},
                                       {"categories", Json(static_cast<int64_t>(cat_ids.size()))}}));
             } catch (const std::exception& e) {
@@ -503,10 +499,11 @@ public:
         std::vector<Json> out;
         FavoriteStore* st = vod_store(kind);
         if (!st) return out;
+        IdSet seen;
         for (const auto& g : st->groups())
             for (const auto& x : g.second) {
                 Json v = x.get(st->id_key());
-                if (!v.is_null() && !has_id(out, v)) out.push_back(v);
+                if (!v.is_null() && seen.add(v)) out.push_back(v);
             }
         return out;
     }
@@ -516,16 +513,13 @@ public:
         FavoriteStore* st = vod_store(kind);
         if (!st) return out;
         bool movies = kind == "movies" || kind == "movie";
-        std::vector<Json> seen;
+        IdSet seen;
         for (const auto& g : st->group_names()) {
             for (const auto& gr : st->groups()) {
                 if (gr.first != g) continue;
                 for (const auto& r : gr.second) {
                     Json row = vod_row(r, movies);
-                    if (row.truthy() && !has_id(seen, row.get("id"))) {
-                        seen.push_back(row.get("id"));
-                        out.push_back(row);
-                    }
+                    if (row.truthy() && seen.add(row.get("id"))) out.push_back(row);
                 }
                 break;
             }
@@ -754,10 +748,11 @@ public:
     std::vector<Json> favourite_ids() {
         std::vector<Json> out;
         if (!favs) return out;
+        IdSet seen;
         for (const auto& r : favs->items()) {
             if (!r.is_object()) continue;
             Json id = ident_of(r.get("stream_id"));
-            if (!id.is_null() && !has_id(out, id)) out.push_back(id);
+            if (!id.is_null() && seen.add(id)) out.push_back(id);
         }
         return out;
     }
@@ -1413,6 +1408,12 @@ private:
         if (q.empty()) return out;
         std::map<const Schedule*, std::vector<size_t>> per;
         std::set<std::string> seen;
+        std::unordered_map<std::string_view, bool> checked;  // the same title or description is met many times
+        auto has_query = [&](std::string_view text) {
+            auto [it, first] = checked.try_emplace(text, false);
+            if (first) it->second = py_lower(std::string(text)).find(q) != std::string::npos;
+            return it->second;
+        };
         for (const auto& item : items) {
             const Schedule* sched = x.sched_for(item);
             if (!sched) continue;
@@ -1431,9 +1432,7 @@ private:
                 size_t j = lo;
                 std::vector<size_t> hits;
                 for (; j < n && sched->start(j) < w1; j++)
-                    if (sched->stop(j) > w0 &&
-                        (py_lower(std::string(sched->title(j))).find(q) != std::string::npos ||
-                         (!titles_only && py_lower(std::string(sched->desc(j))).find(q) != std::string::npos)))
+                    if (sched->stop(j) > w0 && (has_query(sched->title(j)) || (!titles_only && has_query(sched->desc(j)))))
                         hits.push_back(j);
                 it = per.emplace(sched, std::move(hits)).first;
             }
@@ -1494,11 +1493,12 @@ private:
     }
     static std::vector<Json> ids(const Json& rows, const char* key) {
         std::vector<Json> out;
+        IdSet seen;
         if (rows.truthy())
             for (const auto& r : rows.items()) {
                 if (!r.is_object()) continue;
                 Json id = ident_of(r.get(key));
-                if (!id.is_null() && !has_id(out, id)) out.push_back(id);
+                if (!id.is_null() && seen.add(id)) out.push_back(id);
             }
         return out;
     }

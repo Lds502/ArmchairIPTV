@@ -13,6 +13,7 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include "case_table.h"
 #include "catalog_tables.h"
@@ -408,6 +409,24 @@ inline bool py_eq(const Json& a, const Json& b) {  // Python's ==: True equals 1
     }
     return a == b;
 }
+// Ids already met, by py_eq.
+class IdSet {
+public:
+    bool add(const Json& id) { return ids_.insert(id).second; }  // false when it was there already
+    bool has(const Json& id) const { return ids_.count(id) != 0; }
+
+private:
+    struct Hash {
+        size_t operator()(const Json& j) const {
+            if (j.is_number() || j.is_bool()) return std::hash<double>()(j.number());
+            return j.is_string() ? std::hash<std::string>()(j.str()) : static_cast<size_t>(j.type());
+        }
+    };
+    struct Same {
+        bool operator()(const Json& a, const Json& b) const { return py_eq(a, b); }
+    };
+    std::unordered_set<Json, Hash, Same> ids_;
+};
 // x or y chains: the first truthy value.
 inline Json or_(const Json& a, const Json& b) {
     return a.truthy() ? a : b;
