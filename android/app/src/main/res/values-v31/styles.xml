@@ -1,0 +1,8 @@
+<resources>
+    <style name="Theme.Armchair" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#121214</item>
+        <item name="android:windowSplashScreenBackground">#121214</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_blank</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">#00000000</item>
+    </style>
+</resources>

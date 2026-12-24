@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.Armchair" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#170E14</item>
+        <item name="android:statusBarColor">#170E14</item>
+        <item name="android:navigationBarColor">#170E14</item>
+    </style>
+</resources>
