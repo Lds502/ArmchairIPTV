@@ -108,12 +108,12 @@ public:
         refetch_after_ = t;
     }
 
-    // Drops from memory every list whose copy is on disk; the next call reads it from there.
+    // Drops from memory every list but those whose copy on disk could not be written.
     void release_saved_lists() {
         std::lock_guard<std::mutex> g(lock_);
         for (auto it = order_.begin(); it != order_.end();) {
             auto path = list_file(mem_.at(*it).key);
-            if (path && fsu::exists(*path)) {
+            if (!path || fsu::exists(*path)) {
                 mem_.erase(*it);
                 it = order_.erase(it);
             } else

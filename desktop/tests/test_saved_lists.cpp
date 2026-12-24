@@ -83,6 +83,18 @@ static void lists_survive_an_outage_after_a_save() {
     net.down = true;
     CHECK(x.vod_streams(Json("")).size() == 2);
 }
+static void a_saved_list_is_not_kept_twice() {
+    fs::path dir = fresh("armchair-test-twice");
+    FakePanel net;
+    XtreamClient x("http://h", "user", "pass", net);
+    CachedClient saved(x, (dir / "saved").string());
+    CHECK(saved.vod_streams(Json("")).size() == 2);
+    int calls = net.calls;
+    CHECK(saved.vod_streams(Json("")).size() == 2);
+    CHECK(net.calls == calls);
+    x.vod_streams(Json(""));
+    CHECK(net.calls == calls + 1);
+}
 static void closing_does_not_wait_for_the_renewal() {
     fs::path dir = fresh("armchair-test-close");
     MemorySettings settings;
@@ -107,6 +119,7 @@ int main() {
     forget_leaves_nothing();
     packed_file_is_replaced_and_checked();
     lists_survive_an_outage_after_a_save();
+    a_saved_list_is_not_kept_twice();
     closing_does_not_wait_for_the_renewal();
     std::printf("saved lists: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
