@@ -151,6 +151,7 @@ class Playback(ctx: Context, private val m: AppModel, val channel: Channel) {
         }
         .build()
     init { loads.full = true; m.loads[player] = loads }
+    init { if (adopted == null) player.setAudioAttributes(PLAYER_AUDIO, true) }
     init { if (adopted == null) { m.taps[player] = tap; if (!channel.vod) armRing(ctx, m, player, tap) } }
     /** Whether a recording can copy this player's bytes: a live channel read straight from the provider (not a catch-up, a kept window, or a film). */
     fun canTee(): Boolean = !channel.vod && ts == null && origin == 0L && !released && !handed
@@ -307,6 +308,9 @@ class Playback(ctx: Context, private val m: AppModel, val channel: Channel) {
                     m.viewModelScope.launch { delay(1200); if (!released && retryToken == o) start() }
                 } else { lastErr = error.errorCodeName.removePrefix("ERROR_CODE_"); nextCandidate() }
             }
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS) { paused = true; pausedAt = if (origin == 0L) System.currentTimeMillis() else 0L }
+            }
             override fun onPlaybackStateChanged(state: Int) {
                 buffering = state == Player.STATE_BUFFERING || holdForPicture
                 if (state == Player.STATE_READY) quickRetries = 0
@@ -327,7 +331,7 @@ class Playback(ctx: Context, private val m: AppModel, val channel: Channel) {
         })
         val at = m.playAt; m.playAt = 0L
         if (adopted != null && m.previewCatchup) { origin = m.previewOrigin; m.previewCatchup = false }      // the tile was showing a catch-up programme: carry on in it
-        if (adopted != null) { adopted.volume = 1f; cands = listOf(splitAuth(liveUrl()).first); ci = 0; paused = false; buffering = adopted.playbackState == Player.STATE_BUFFERING }
+        if (adopted != null) { adopted.volume = 1f; adopted.playWhenReady = true; cands = listOf(splitAuth(liveUrl()).first); ci = 0; paused = false; buffering = adopted.playbackState == Player.STATE_BUFFERING }
         else if (at > 0 && canRewind) openCatchup(at) else goLive()
     }
 

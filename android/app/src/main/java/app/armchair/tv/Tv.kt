@@ -814,7 +814,7 @@ private fun LivePreview(m: AppModel, ch: Channel?) {
         return androidx.media3.exoplayer.ExoPlayer.Builder(ctx, armchairRenderers(ctx, m)).apply {
             setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(teeFactory(androidx.media3.datasource.DefaultDataSource.Factory(ctx), tap), armchairExtractors()))
             setLoadControl(load)
-        }.build().apply { volume = 1f; trackSelectionParameters = trackSelectionParameters.buildUpon().setMaxVideoSizeSd().build() }      // a small picture needs no more
+        }.build().apply { volume = 1f; setAudioAttributes(PLAYER_AUDIO, true); trackSelectionParameters = trackSelectionParameters.buildUpon().setMaxVideoSizeSd().build() }      // a small picture needs no more
             .also { m.taps[it] = tap; m.loads[it] = load; armRing(ctx, m, it, tap) }
     }
     LaunchedEffect(ch?.id, attempt, restartKey) {
@@ -865,11 +865,12 @@ private fun LivePreview(m: AppModel, ch: Channel?) {
         for (q in left) { try { if (m.livePreview?.second === q) m.livePreview = null; q.release() } catch (_: Throwable) {} }
     } }
     val p = player ?: return
+    val lostSound = remember(p) { booleanArrayOf(false) }      // another app plays now
     LaunchedEffect(p) {
         var lastPos = Long.MIN_VALUE; var still = 0
         while (true) {
             kotlinx.coroutines.delay(500)
-            if (m.away && !m.recordedFrom(p)) { still = 0; continue }
+            if ((m.away && !m.recordedFrom(p)) || lostSound[0] || p.playbackSuppressionReason != androidx.media3.common.Player.PLAYBACK_SUPPRESSION_REASON_NONE) { still = 0; continue }
             // an error means the provider said no; try again a few times, a little later each time
             if (p.playerError != null && attempt < 4) { kotlinx.coroutines.delay(700L * (attempt + 1)); attempt++; break }
             // A preview left running can end (the provider closes the stream), or stop moving: after a while it is opened again as a new one,
@@ -888,6 +889,7 @@ private fun LivePreview(m: AppModel, ch: Channel?) {
         shown = p.playbackState == androidx.media3.common.Player.STATE_READY
         val l = object : androidx.media3.common.Player.Listener {
             override fun onRenderedFirstFrame() { shown = true }
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) { lostSound[0] = !playWhenReady && reason == androidx.media3.common.Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS }
             override fun onPlaybackStateChanged(state: Int) { if (state == androidx.media3.common.Player.STATE_READY) shown = true }      // playing, so shown (the first-frame signal can be missed)
         }
         // A frame about to be drawn on this surface means the picture is really flowing: the still over it can go a moment later.

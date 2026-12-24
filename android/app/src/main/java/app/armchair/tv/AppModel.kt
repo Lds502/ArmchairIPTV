@@ -324,6 +324,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val shift = onScreen?.shift()      // rewind is on: the player plays from the copy the app keeps, and the recording reads that
         val rec = ActiveRec(c.name)
         rec.player = if (pbk != null || shift != null) onScreen?.player else null
+        if (pbk != null) pbk.player.setAudioAttributes(PLAYER_AUDIO, false)      // another app's sound would pause the player, and the recording with it
         rec.job = viewModelScope.launch {
             try {
                 val f = withContext(Dispatchers.IO) { Recorder.newFile(Recorder.dir(this@AppModel), name) }
@@ -335,6 +336,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             finally {
                 withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { rec.file?.let { if (it.exists() && it.length() < 1024) it.delete() } }
                 recording.remove(c.id); keepRecording(); refreshRecs()
+                if (pbk != null) pbk.player.setAudioAttributes(PLAYER_AUDIO, true)
                 if (away) appLeft()
             }
         }
