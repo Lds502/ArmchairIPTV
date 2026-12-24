@@ -238,7 +238,17 @@ inline std::shared_ptr<const GuideData> trim_guide(const std::shared_ptr<const G
     if (!g || g->by_id.empty() || (keep_days >= 7 && store_desc)) return g;
     double cutoff = now - keep_days * 86400.0;
     auto out = std::make_shared<GuideData>();
-    out->pool = g->pool;
+    auto pool = std::make_shared<TextPool>();
+    std::vector<uint32_t> moved(g->pool->size(), 0u);
+    auto keep = [&](const std::vector<uint32_t>& from, size_t lo, std::vector<uint32_t>& to) {
+        to.reserve(from.size() - lo);
+        for (size_t i = lo; i < from.size(); i++) {
+            uint32_t& id = moved[from[i]];
+            if (!id) id = pool->intern(g->pool->get(from[i]));
+            to.push_back(id);
+        }
+    };
+    out->pool = pool;
     out->by_name = g->by_name;
     for (const auto& kv : g->by_id) {
         const CompactSchedule& s = *kv.second;
@@ -248,16 +258,17 @@ inline std::shared_ptr<const GuideData> trim_guide(const std::shared_ptr<const G
                                         s.starts.begin());
         while (lo < n && static_cast<double>(s.stops[lo]) < cutoff) lo++;
         auto t = std::make_shared<CompactSchedule>();
-        t->pool = g->pool;
+        t->pool = pool;
         t->starts.assign(s.starts.begin() + static_cast<std::ptrdiff_t>(lo), s.starts.end());
         t->stops.assign(s.stops.begin() + static_cast<std::ptrdiff_t>(lo), s.stops.end());
-        t->titles.assign(s.titles.begin() + static_cast<std::ptrdiff_t>(lo), s.titles.end());
+        keep(s.titles, lo, t->titles);
         if (store_desc)
-            t->descs.assign(s.descs.begin() + static_cast<std::ptrdiff_t>(lo), s.descs.end());
+            keep(s.descs, lo, t->descs);
         else
             t->descs.assign(n - lo, 0u);
         out->add(kv.first, std::move(t));
     }
+    pool->finish();
     return out;
 }
 

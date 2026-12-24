@@ -30,7 +30,27 @@ static bool same(const GuideData& a, const GuideData& b) {
     return true;
 }
 
+static void trimming_frees_the_text() {
+    const double now = 1750000000;
+    std::string d = "<tv><channel id=\"c\"><display-name>C</display-name></channel>";
+    auto stamp = [](double t) { std::time_t tt = static_cast<std::time_t>(t); std::tm tm{}; gmtime_r(&tt, &tm); char b[32]; std::strftime(b, sizeof b, "%Y%m%d%H%M%S +0000", &tm); return std::string(b); };
+    for (int i = 0; i < 240; i++) {
+        double t = now - 5 * 86400 + i * 3600;
+        d += "<programme start=\"" + stamp(t) + "\" stop=\"" + stamp(t + 3600) + "\" channel=\"c\"><title>Title " + std::to_string(i) + "</title><desc>" + std::string(200, 'x') + std::to_string(i) + "</desc></programme>";
+    }
+    auto whole = std::make_shared<const GuideData>(parse_xmltv(d + "</tv>", 7, now));
+    auto bare = trim_guide(whole, 7, false, now);
+    CHECK(bare->pool->arena().size() < whole->pool->arena().size() / 10);
+    CHECK(bare->find("c")->title(5) == whole->find("c")->title(5) && bare->find("c")->desc(5).empty());
+    auto recent = trim_guide(whole, 1, true, now);
+    size_t cut = whole->find("c")->size() - recent->find("c")->size();
+    CHECK(cut > 50 && recent->pool->arena().size() < whole->pool->arena().size());
+    for (size_t i = 0; i < recent->find("c")->size(); i++)
+        CHECK(recent->find("c")->title(i) == whole->find("c")->title(i + cut) && recent->find("c")->desc(i) == whole->find("c")->desc(i + cut));
+}
+
 int main() {
+    trimming_frees_the_text();
     const double now = static_cast<double>(std::time(nullptr));
     GuideData g = parse_xmltv(doc(6, 60, static_cast<int64_t>(now) - 3600), 7, now);
     CHECK(g.by_id.size() == 6);
