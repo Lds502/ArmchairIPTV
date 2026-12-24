@@ -402,7 +402,7 @@ template <class F> void work(const std::string& kind, int seq, F fn) {
     emit loadingChanged();
     const int gen = src_gen_;
     const std::string sort = vod_cat_ == CONT_ID ? "" : vod_sort_;
-    (kind == "detail" ? detail_workers_ : workers_).run([this, kind, seq, gen, sort, fn]() mutable {
+    (kind == "detail" ? detail_workers_ : kind == "cats" ? open_workers_ : workers_).run([this, kind, seq, gen, sort, fn]() mutable {
         Payload p;
         std::string k = kind;
         try {

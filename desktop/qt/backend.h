@@ -198,6 +198,7 @@ public:
         NetThread::stop();  // no worker is left waiting for an answer
         search_worker_.stop();
         detail_workers_.stop();
+        open_workers_.stop();
         workers_.stop();
         if (player_) player_->shutdown();
         meta_f_.reset();
@@ -2032,8 +2033,8 @@ private:
     mutable std::map<std::string, std::string> pref_cache_;
     QTimer history_timer_;
     bool resumed_ = false, private_ = false, closed_ = false;
-    // Searches run one at a time, and slow film details never hold up a list.
-    Workers workers_, search_worker_{1}, detail_workers_{4};
+    // Searches run one at a time. Slow film details never hold up a list, and a provider that hangs never holds up opening another.
+    Workers workers_, search_worker_{1}, detail_workers_{4}, open_workers_{4};
 
 #include "backend/playback.inc"               // Playback state: what is playing, pausing, seeking, stalls and ending
 #include "backend/guide.inc"                  // The guide: how old it may get, refreshing it, checking extra links

@@ -52,7 +52,7 @@ void check_and_keep(const std::string& pid, const std::string& kind, const std::
     std::string ua = user_agent();
     bool update = !pid.empty();
     std::string pw1 = password, pw2 = py_str(pl.get("password"));
-    workers_.run([this, st, http, ua, pl, pid, update, pw1, pw2] {
+    open_workers_.run([this, st, http, ua, pl, pid, update, pw1, pw2] {
         std::string err, id;
         try {
             ClientDeps d;
