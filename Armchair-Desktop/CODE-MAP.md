@@ -57,7 +57,7 @@ The files cut out of `Main.qml` (`PlayerControls`, `TrackMenu`, `Splash`, `Detai
 
 ## Debug mode
 
-Off by default (that includes the key-hint strip at the bottom of the TV screen). Turn on with `--debug`, `ARMCHAIR_DEBUG=1`, or an empty file named `debug` in the app folder. See `BUILD-WINDOWS.md` and `BUILD-APP.md`.
+Off by default (that includes the key-hint strip at the bottom of the TV screen). Turn on with `--debug`, `ARMCHAIR_DEBUG=1`, or an empty file named `debug` in the app folder. See `README.md` in this folder.
 
 ## Style
 
