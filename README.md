@@ -90,60 +90,144 @@ Windows will say "unknown publisher" because the program is not code-signed: cho
 
 ## Building
 
-Each app has its own, more detailed notes inside its folder: [`Armchair-Desktop/BUILD-APP.md`](Armchair-Desktop/BUILD-APP.md), [`Armchair-Desktop/BUILD-WINDOWS.md`](Armchair-Desktop/BUILD-WINDOWS.md) and [`Armchair-Android/README.md`](Armchair-Android/README.md).
-[`Armchair-Desktop/CODE-MAP.md`](Armchair-Desktop/CODE-MAP.md) explains how the code is laid out.
+You need the source first:
+
+```
+git clone https://github.com/Lds502/ArmchairIPTV.git
+cd ArmchairIPTV
+```
+
+Linux and Windows are built from [`Armchair-Desktop/`](Armchair-Desktop) and Android from [`Armchair-Android/`](Armchair-Android). They are separate builds, so you only need the part for the system you want.
+Builds you make yourself are not signed with the project's keys, which matters only for Android and Windows (see the notes in each section).
+More notes are in [`Armchair-Desktop/BUILD-APP.md`](Armchair-Desktop/BUILD-APP.md), [`Armchair-Desktop/BUILD-WINDOWS.md`](Armchair-Desktop/BUILD-WINDOWS.md) and [`Armchair-Android/README.md`](Armchair-Android/README.md), and [`Armchair-Desktop/CODE-MAP.md`](Armchair-Desktop/CODE-MAP.md) explains how the code is laid out.
 
 ### Linux
 
-Build it from source against your system's Qt 6 and mpv. On Arch or CachyOS:
+**What you need**
+
+- Qt **6.5 or newer**: the base, declarative (Quick/QML), SVG and DBus parts, plus the Wayland plugin if you use Wayland.
+- libmpv with its development files, PCRE2, zlib.
+- CMake 3.21 or newer, pkg-config and a C++17 compiler (GCC or Clang). Ninja is optional but quicker.
+
+Install them with your package manager:
 
 ```
-sudo pacman -S --needed qt6-base qt6-declarative qt6-svg mpv pcre2 zlib cmake gcc pkgconf
+# Arch, CachyOS, Manjaro
+sudo pacman -S --needed qt6-base qt6-declarative qt6-svg qt6-wayland mpv pcre2 zlib cmake gcc pkgconf ninja
+
+# Fedora
+sudo dnf install qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtsvg-devel qt6-qtwayland mpv-devel pcre2-devel zlib-devel cmake gcc-c++ pkgconf ninja-build
+
+# Debian, Ubuntu (a release that has Qt 6.5 or newer)
+sudo apt install qt6-base-dev qt6-declarative-dev qt6-svg-dev qt6-wayland libmpv-dev libpcre2-dev zlib1g-dev cmake g++ pkg-config ninja-build libgl-dev qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtquick-effects
+```
+
+Check your Qt version with `qmake6 -query QT_VERSION`. Ubuntu 22.04 and 24.04 and Debian 12 ship Qt older than 6.5, so on those use the AppImage build below, which builds its own Qt.
+
+**Build and run**
+
+```
 cd Armchair-Desktop
-cmake -S . -B build -DARMCHAIR_APP=ON
+cmake -S . -B build -G Ninja -DARMCHAIR_APP=ON
 cmake --build build -j
 build/armchairiptv
 ```
 
-Other distributions need the same things from their own packages: Qt 6 (base, declarative and svg), libmpv, PCRE2, zlib, CMake and a C++17 compiler.
-`build/armchairiptv --demo --windowed` opens a made-up provider with invented channels, guide, films and shows, which needs no account.
-The data core builds without Qt, and its tests run with `-DARMCHAIR_TESTS=ON` and `ctest`.
+Leave out `-G Ninja` if you did not install Ninja. The build is a Release build unless you say otherwise, and the first one takes a few minutes.
+
+Useful ways to start it:
+
+| Command | What it does |
+|---|---|
+| `build/armchairiptv --windowed` | opens in a window instead of full screen |
+| `build/armchairiptv --demo` | opens a made-up provider (invented channels, guide, films and shows) that needs no account |
+| `build/armchairiptv --debug` | switches on the extra playback and stutter logging |
+
+**Tests**
+
+The data core is tested without Qt. After building, run `ctest --test-dir build --output-on-failure`.
+
+**If it does not build**
+
+- *"Could not find Qt6"*: your Qt is missing a part or is older than 6.5. Install the missing package, or point CMake at your Qt with `-DCMAKE_PREFIX_PATH=/path/to/Qt/6.x/gcc_64`.
+- *"Package mpv was not found"*: install the libmpv development package (`libmpv-dev` or `mpv-devel`).
+- *The window opens but the screens are blank or QML errors appear in the terminal*: a Qt QML module is missing. On Debian and Ubuntu that is one of the `qml6-module-*` packages listed above.
 
 ### Linux AppImage
 
-An AppImage bundles Qt, libmpv and ffmpeg so it runs on other computers, and is built on Ubuntu 22.04 so it runs on that and anything newer.
-You need `bash`, plus either `bubblewrap` (no sudo) or `systemd-nspawn` with sudo, and an internet connection. The script sets up the Ubuntu system itself, so nothing else has to be installed.
+An AppImage bundles Qt, libmpv and ffmpeg in one file, so it runs on other computers without installing anything. It is built inside an Ubuntu 22.04 system, so it runs on that and anything newer. This is also the way to build on a distribution whose own Qt is too old.
+
+**What you need**: `bash`, `curl`, plenty of free disk space (several GB), an internet connection, and either `bubblewrap` (no sudo needed) or `systemd-nspawn` with sudo. The script makes the Ubuntu system itself, in `~/.cache/armchair-jammy`, so nothing else has to be installed.
 
 ```
 cd Armchair-Desktop
 bash tools/build_appimage.sh
 ```
 
-The first run downloads and builds Qt and libmpv and takes about half an hour; later runs take a minute or two.
-The result is `ArmchairIPTV-x86_64.AppImage`, next to the source folder.
-`FORCE=1` builds libmpv again and `CLEAN=1` rebuilds the app from nothing.
+The first run downloads about 1 GB and builds Qt's libraries and libmpv, which takes about half an hour. Later runs only rebuild the app and take a minute or two.
+The result is `ArmchairIPTV-x86_64.AppImage`, in the folder that contains `Armchair-Desktop`. Make it executable with `chmod +x` and run it.
+
+| Command | What it does |
+|---|---|
+| `FORCE=1 bash tools/build_appimage.sh` | builds Qt's setup and libmpv again, to pick up newer versions |
+| `CLEAN=1 bash tools/build_appimage.sh` | rebuilds the app from nothing |
+| `bash tools/build_appimage.sh c` | runs one step only: `a` Qt and libraries, `b` libmpv, `c` the app, `d` the AppImage |
+
+The graphics drivers are not packed. The AppImage uses the ones on the computer it runs on.
 
 ### Windows
 
-You need Windows 10 or 11 (64-bit) and [MSYS2](https://www.msys2.org). [Inno Setup 6](https://jrsoftware.org/isinfo.php) is optional, for the installer.
+**What you need**
 
-1. Open **MSYS2 UCRT64** (not "MSYS" or "MINGW64") and run `pacman -Syu`, twice if it asks you to restart.
-2. Go to the source folder, for example `cd /c/Users/you/ArmchairIPTV/Armchair-Desktop`.
-3. Run `bash tools/build_windows.sh`.
+- Windows 10 version 1903 or newer, or Windows 11, 64-bit.
+- [MSYS2](https://www.msys2.org). Use the installer and keep the default folder, `C:\msys64`.
+- Optional: [Inno Setup 6](https://jrsoftware.org/isinfo.php), if you also want a `setup.exe` installer. Install it before you build.
 
-The first run installs the compiler, Qt and libmpv (10 to 20 minutes). The result is in `Armchair-Desktop/dist/`: the program folder, `ArmchairIPTV-windows-x64.zip`, and the setup program if Inno Setup is installed.
+**Build**
+
+1. Open **MSYS2 UCRT64** from the Start menu. It must be the one called UCRT64, not "MSYS" or "MINGW64".
+2. Update MSYS2 once with `pacman -Syu`. It may ask you to close the window. Open UCRT64 again and run `pacman -Syu` a second time.
+3. Go to the source folder. Drives appear as `/c/`, `/d/` and so on, for example `cd /c/Users/you/ArmchairIPTV/Armchair-Desktop`. A folder name with spaces needs quotes.
+4. Run `bash tools/build_windows.sh`.
+
+The first run installs the compiler, Qt, libmpv and the other libraries with pacman, which takes 10 to 20 minutes and a few GB of disk. Later runs only rebuild the app.
+
+**Result**, in `Armchair-Desktop\dist\`:
+
+- `ArmchairIPTV\armchairiptv.exe`: double-click to run. The whole folder is the program, so you can copy it anywhere.
+- `ArmchairIPTV-windows-x64.zip`: the same folder, zipped.
+- `ArmchairIPTV-<version>-setup.exe`: the installer, only if Inno Setup was installed.
+
+`CLEAN=1 bash tools/build_windows.sh` rebuilds from nothing. Windows SmartScreen says "unknown publisher" for an unsigned program: choose More info, then Run anyway.
 
 ### Android
 
-You need Android Studio (or a JDK and Gradle 8.7) and the Android SDK (compile SDK 35). The app runs on Android 5.1 and newer, so older Fire Sticks work.
+**What you need**
+
+- [Android Studio](https://developer.android.com/studio) (a recent release), which brings its own JDK and the SDK tools. Or, without Android Studio, a **JDK 17 or 21** and [Gradle 8.7](https://gradle.org/releases/) plus the Android command-line SDK.
+- In the SDK Manager: **Android SDK Platform 35** and the current Build-Tools.
+- The app runs on Android 5.1 (API 22) and newer, so old Fire Sticks work.
+
+**Build in Android Studio**
+
+1. Choose **Open** and pick the `Armchair-Android` folder, then wait for Gradle to finish syncing. The first sync downloads the libraries.
+2. If it complains about the Gradle JVM, go to Settings, Build, Execution, Deployment, Build Tools, Gradle, and set **Gradle JDK** to a 17 or 21 JDK. Gradle 8.7 does not work with newer ones.
+3. Open **Build > Select Build Variant** and choose **release**, so you get the smaller, faster build that is meant for a Fire Stick.
+4. Choose **Build > Build Bundle(s) / APK(s) > Build APK(s)**. Android Studio shows a link to the folder when it finishes. Or pick a device and press **Run** to install it straight away.
+
+**Build from the command line**
 
 ```
 cd Armchair-Android
-./gradlew assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+gradle assembleRelease
+adb install -r app/build/outputs/apk/release/app-release.apk
 ```
 
-For a release build, run `./gradlew assembleRelease`. A build you make yourself is not signed with the project's key.
+The release build is smaller and starts quicker than the debug one, because unused code and resources are removed.
+To reach a Fire TV with `adb`, turn on ADB debugging in its Developer options, then run `adb connect <the box's address>`.
+If you are changing the code and want to test it, `gradle assembleDebug` makes a debug build instead, in `app/build/outputs/apk/debug/app-debug.apk`.
+
+**About signing**: a release build you make yourself is signed with Android's debug key, because you have no key of the project's. It installs fine on a device that does not have the project's APK, but Android will refuse to install it over an APK signed with a different key. Uninstall the other one first, which erases its data.
 
 ## Licence and credits
 

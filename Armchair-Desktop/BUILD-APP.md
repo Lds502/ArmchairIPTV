@@ -1,17 +1,30 @@
-# First build of the app (needs Qt 6 and libmpv)
+# Building and running the Linux app
 
-CachyOS/Arch: `sudo pacman -S --needed qt6-base qt6-declarative qt6-svg mpv pcre2 zlib cmake gcc pkgconf`
+This is the short version. The full steps, with package lists for Arch, Fedora and Debian/Ubuntu, are in the main README under Building.
+The same C++ code builds for Windows, see `BUILD-WINDOWS.md`.
 
-    cd armchair/desktop
-    cmake -S . -B build -DARMCHAIR_APP=ON
-    cmake --build build -j 2>&1 | tee build.log
-    build/armchairiptv --demo --windowed
+## Build from source
 
-Send me `build.log` (or the first 40 error lines). Nothing in qt/, app/ or the QML hook-up has been compiled before, so expect a round or two of errors.
+You need Qt 6.5 or newer (base, declarative, svg, DBus), libmpv, PCRE2, zlib, CMake 3.21 or newer, pkg-config and a C++17 compiler.
+On Arch or CachyOS:
 
-Settings are read from dopeIPTV's own file so playlists are shared. The folder name is `ARMCHAIR_ORG` (default `dopeiptv`). Check what yours is called with `ls ~/.config | grep -i dope`; if it differs, run with `ARMCHAIR_ORG=<name>`.
+    sudo pacman -S --needed qt6-base qt6-declarative qt6-svg qt6-wayland mpv pcre2 zlib cmake gcc pkgconf ninja
 
-Not in this build yet: films/shows, search, favourites screens, playlist screens, catch-up/seek/recording, guide refresh, library, TMDB.
+Then, from this folder:
+
+    cmake -S . -B build -G Ninja -DARMCHAIR_APP=ON
+    cmake --build build -j
+    build/armchairiptv
+
+Leave out `-G Ninja` if you do not have Ninja. If the build stops, the first error line says what is missing; the usual causes are a Qt older than 6.5 or a missing libmpv development package.
+Run the tests with `ctest --test-dir build --output-on-failure`.
+
+Start options: `--windowed` (a window instead of full screen), `--demo` (a made-up provider, see below) and `--debug` (see Debug mode).
+
+## Where your files are
+
+- Settings are read from dopeIPTV's own settings, so playlists are shared with it. The folder name is `ARMCHAIR_ORG` (default `dopeiptv`). Check what yours is called with `ls ~/.config | grep -i dope`; if it differs, run with `ARMCHAIR_ORG=<name>`.
+- Everything else the app writes (the log `armchair.log`, guide and playlist caches, pictures, sounds, shader cache) is in `~/.cache/armchairiptv/` (or `$XDG_CACHE_HOME/armchairiptv/`).
 
 ## Demo mode (for screenshots)
 

@@ -1,17 +1,16 @@
 # Building ArmchairIPTV for Windows
 
-**Status: first Windows build, not compiled or run yet.** The program is written against Qt 6 and libmpv, and the Windows differences
-(see below) were added without a Windows compiler, so expect a few compile errors on the first run: paste them back and they get fixed.
+This is the short version. The same steps are in the main README under Building, and the GitHub workflow builds the Windows installer and zip with them.
 
 ## What you need
-- Windows 10 or 11, 64-bit.
+- Windows 10 (version 1903 or newer) or Windows 11, 64-bit.
 - [MSYS2](https://www.msys2.org) (the installer; default folder `C:\msys64`).
 - Optional: [Inno Setup 6](https://jrsoftware.org/isinfo.php), if you also want a `setup.exe` rather than just a folder and a zip.
 
 ## Build
 1. Start **MSYS2 UCRT64** from the Start menu (the one with the UCRT64 name, not "MSYS" or "MINGW64").
 2. Update once: `pacman -Syu` (it may ask you to close the window and start it again; do, then run `pacman -Syu` again).
-3. Go to the source folder (a drive appears as `/c/`, `/d/`), for example `cd /c/Users/you/Downloads/armchair/desktop`.
+3. Go to the source folder (a drive appears as `/c/`, `/d/`), for example `cd /c/Users/you/ArmchairIPTV/Armchair-Desktop`.
 4. `bash tools/build_windows.sh`
 
 The first run installs the compiler, Qt and libmpv (10 to 20 minutes). The result:
