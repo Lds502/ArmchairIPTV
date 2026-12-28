@@ -26,7 +26,7 @@ Start options: `--windowed` (a window instead of full screen), `--demo` (a made-
 - Settings are read from dopeIPTV's own settings, so playlists are shared with it. The folder name is `ARMCHAIR_ORG` (default `dopeiptv`). Check what yours is called with `ls ~/.config | grep -i dope`; if it differs, run with `ARMCHAIR_ORG=<name>`.
 - Everything else the app writes (the log `armchair.log`, guide and playlist caches, pictures, sounds, shader cache) is in `~/.cache/armchairiptv/` (or `$XDG_CACHE_HOME/armchairiptv/`).
 
-## Demo mode (for screenshots)
+## Demo mode
 
 `build/armchairiptv --demo --windowed` opens a made-up provider: 24 invented channels in six groups with a week of guide (three days of catch-up), 36 films and 15 shows with posters, plots, cast, seasons and episodes. Nothing in it is a real channel, programme, film or picture, so it is safe to photograph for the README. It needs no account and leaves your own playlists alone.
 
