@@ -7,9 +7,9 @@ One app on three platforms, kept at feature parity:
 
 | Platform | Folder | Built with |
 |---|---|---|
-| Linux | [`desktop/`](desktop) | C++, Qt 6 / QML, libmpv (also as an AppImage) |
-| Windows 10/11 | [`desktop/`](desktop) | the same C++ code, built with MSYS2 |
-| Android TV, Fire TV and phones/tablets | [`android/`](android) | Kotlin, Jetpack Compose, Media3 |
+| Linux | [`Armchair-Desktop/`](Armchair-Desktop) | C++, Qt 6 / QML, libmpv (also as an AppImage) |
+| Windows 10/11 | [`Armchair-Desktop/`](Armchair-Desktop) | the same C++ code, built with MSYS2 |
+| Android TV, Fire TV and phones/tablets | [`Armchair-Android/`](Armchair-Android) | Kotlin, Jetpack Compose, Media3 |
 
 ## History
 
@@ -68,7 +68,7 @@ It is a player: you need to have your own playlist or an account from a service 
 - Built for a remote or keyboard from the couch: an icon rail that opens to text, big type and one-key actions. The Android version also has a touch interface for phones and tablets.
 - Themes, accent colours, a fully custom theme, font and corner styles, menu and preview sizes, and light mode.
 - Export and import of settings, and two resets in Settings > System: "Reset all settings" and "Reset everything".
-- Debug mode for tracking down playback problems (see the notes in `desktop/` and `android/`).
+- Debug mode for tracking down playback problems (see the notes in `Armchair-Desktop/` and `Armchair-Android/`).
 
 Some settings exist on one platform only, so the settings lists differ a little between them.
 
@@ -90,8 +90,8 @@ Windows will say "unknown publisher" because the program is not code-signed: cho
 
 ## Building
 
-Each app has its own, more detailed notes inside its folder: [`desktop/BUILD-APP.md`](desktop/BUILD-APP.md), [`desktop/BUILD-WINDOWS.md`](desktop/BUILD-WINDOWS.md) and [`android/README.md`](android/README.md).
-[`desktop/CODE-MAP.md`](desktop/CODE-MAP.md) explains how the code is laid out.
+Each app has its own, more detailed notes inside its folder: [`Armchair-Desktop/BUILD-APP.md`](Armchair-Desktop/BUILD-APP.md), [`Armchair-Desktop/BUILD-WINDOWS.md`](Armchair-Desktop/BUILD-WINDOWS.md) and [`Armchair-Android/README.md`](Armchair-Android/README.md).
+[`Armchair-Desktop/CODE-MAP.md`](Armchair-Desktop/CODE-MAP.md) explains how the code is laid out.
 
 ### Linux
 
@@ -99,7 +99,7 @@ Build it from source against your system's Qt 6 and mpv. On Arch or CachyOS:
 
 ```
 sudo pacman -S --needed qt6-base qt6-declarative qt6-svg mpv pcre2 zlib cmake gcc pkgconf
-cd desktop
+cd Armchair-Desktop
 cmake -S . -B build -DARMCHAIR_APP=ON
 cmake --build build -j
 build/armchairiptv
@@ -115,7 +115,7 @@ An AppImage bundles Qt, libmpv and ffmpeg so it runs on other computers, and is 
 You need `bash`, plus either `bubblewrap` (no sudo) or `systemd-nspawn` with sudo, and an internet connection. The script sets up the Ubuntu system itself, so nothing else has to be installed.
 
 ```
-cd desktop
+cd Armchair-Desktop
 bash tools/build_appimage.sh
 ```
 
@@ -128,17 +128,17 @@ The result is `ArmchairIPTV-x86_64.AppImage`, next to the source folder.
 You need Windows 10 or 11 (64-bit) and [MSYS2](https://www.msys2.org). [Inno Setup 6](https://jrsoftware.org/isinfo.php) is optional, for the installer.
 
 1. Open **MSYS2 UCRT64** (not "MSYS" or "MINGW64") and run `pacman -Syu`, twice if it asks you to restart.
-2. Go to the source folder, for example `cd /c/Users/you/ArmchairIPTV/desktop`.
+2. Go to the source folder, for example `cd /c/Users/you/ArmchairIPTV/Armchair-Desktop`.
 3. Run `bash tools/build_windows.sh`.
 
-The first run installs the compiler, Qt and libmpv (10 to 20 minutes). The result is in `desktop/dist/`: the program folder, `ArmchairIPTV-windows-x64.zip`, and the setup program if Inno Setup is installed.
+The first run installs the compiler, Qt and libmpv (10 to 20 minutes). The result is in `Armchair-Desktop/dist/`: the program folder, `ArmchairIPTV-windows-x64.zip`, and the setup program if Inno Setup is installed.
 
 ### Android
 
 You need Android Studio (or a JDK and Gradle 8.7) and the Android SDK (compile SDK 35). The app runs on Android 5.1 and newer, so older Fire Sticks work.
 
 ```
-cd android
+cd Armchair-Android
 ./gradlew assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```

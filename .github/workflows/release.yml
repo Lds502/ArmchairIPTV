@@ -15,8 +15,8 @@ jobs:
       - uses: actions/checkout@v7
       - name: Check that the tag and both apps have the same version
         run: |
-          desktop=$(sed -n 's/.*VERSION = "\([0-9.]*\)".*/\1/p' desktop/core/prefs_data.h | head -1)
-          android=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' android/app/build.gradle.kts)
+          desktop=$(sed -n 's/.*VERSION = "\([0-9.]*\)".*/\1/p' Armchair-Desktop/core/prefs_data.h | head -1)
+          android=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' Armchair-Android/app/build.gradle.kts)
           echo "desktop $desktop, android $android, building $GITHUB_REF_NAME"
           [ -n "$desktop" ] && [ "$desktop" = "$android" ]
           [ "$GITHUB_REF_TYPE" != tag ] || [ "$GITHUB_REF_NAME" = "v$desktop" ]
@@ -32,7 +32,7 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
-      - run: ln -s "$PWD/desktop" /src && mkdir /work /out
+      - run: ln -s "$PWD/Armchair-Desktop" /src && mkdir /work /out
       - run: bash /src/tools/build_appimage.sh --inside step_a
       - run: bash /src/tools/build_appimage.sh --inside step_b
       - run: bash /src/tools/build_appimage.sh --inside step_c
@@ -61,7 +61,7 @@ jobs:
           update: true
       - name: Build
         shell: msys2 {0}
-        working-directory: desktop
+        working-directory: Armchair-Desktop
         run: |
           bash tools/build_windows.sh
           ls dist/*-setup.exe dist/ArmchairIPTV-windows-x64.zip
@@ -69,8 +69,8 @@ jobs:
         with:
           name: windows
           path: |
-            desktop/dist/*-setup.exe
-            desktop/dist/ArmchairIPTV-windows-x64.zip
+            Armchair-Desktop/dist/*-setup.exe
+            Armchair-Desktop/dist/ArmchairIPTV-windows-x64.zip
           if-no-files-found: error
 
   android:
@@ -78,7 +78,7 @@ jobs:
     runs-on: ubuntu-24.04
     defaults:
       run:
-        working-directory: android
+        working-directory: Armchair-Android
     steps:
       - uses: actions/checkout@v7
       - uses: gradle/actions/setup-gradle@v6

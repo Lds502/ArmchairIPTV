@@ -63,7 +63,7 @@ OpenSSL is not packed: the Qt TLS backends use the one on the computer.
 
 | Font | Used for | Licence |
 |---|---|---|
-| [Open Sans](https://fonts.google.com/specimen/Open+Sans) (Regular and Bold, in `desktop/fonts/`) | subtitles | SIL Open Font License 1.1 (`desktop/fonts/OFL.txt`) |
+| [Open Sans](https://fonts.google.com/specimen/Open+Sans) (Regular and Bold, in `Armchair-Desktop/fonts/`) | subtitles | SIL Open Font License 1.1 (`desktop/fonts/OFL.txt`) |
 
 ## Android app
 
