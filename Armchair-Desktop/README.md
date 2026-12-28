@@ -1,7 +1,7 @@
 # ArmchairIPTV for Linux and Windows
 
-The desktop app: one C++ code base using Qt 6 / QML and libmpv, built for Linux (also as an AppImage) and Windows 10/11.
-This is the short version of how to build and run it. The full steps, with package lists for Arch, Fedora and Debian/Ubuntu, are in the main README under Building, and `CODE-MAP.md` explains how the code is laid out.
+The desktop app: one C++ code base using Qt 6 / QML and libmpv, built for Linux (also as an AppImage) and Windows 10/11. [`CODE-MAP.md`](CODE-MAP.md) explains how the code is laid out.
+To get the source: `git clone https://github.com/Lds502/ArmchairIPTV.git`, then work in this folder, `Armchair-Desktop`.
 
 Start options (both systems):
 
@@ -15,19 +15,46 @@ Start options (both systems):
 
 ## Build from source
 
-You need Qt 6.5 or newer (base, declarative, svg, DBus), libmpv, PCRE2, zlib, CMake 3.21 or newer, pkg-config and a C++17 compiler.
-On Arch or CachyOS:
+**What you need**
 
-    sudo pacman -S --needed qt6-base qt6-declarative qt6-svg qt6-wayland mpv pcre2 zlib cmake gcc pkgconf ninja
+- Qt **6.5 or newer**: the base, declarative (Quick/QML), SVG and DBus parts, plus the Wayland plugin if you use Wayland.
+- libmpv with its development files, PCRE2, zlib.
+- CMake 3.21 or newer, pkg-config and a C++17 compiler (GCC or Clang). Ninja is optional but quicker.
 
-Then, from this folder:
+Install them with your package manager:
 
-    cmake -S . -B build -G Ninja -DARMCHAIR_APP=ON
-    cmake --build build -j
-    build/armchairiptv
+```
+# Arch, CachyOS, Manjaro
+sudo pacman -S --needed qt6-base qt6-declarative qt6-svg qt6-wayland mpv pcre2 zlib cmake gcc pkgconf ninja
 
-Leave out `-G Ninja` if you do not have Ninja. If the build stops, the first error line says what is missing; the usual causes are a Qt older than 6.5 or a missing libmpv development package.
-Run the tests with `ctest --test-dir build --output-on-failure`.
+# Fedora
+sudo dnf install qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtsvg-devel qt6-qtwayland mpv-devel pcre2-devel zlib-devel cmake gcc-c++ pkgconf ninja-build
+
+# Debian, Ubuntu (a release that has Qt 6.5 or newer)
+sudo apt install qt6-base-dev qt6-declarative-dev qt6-svg-dev qt6-wayland libmpv-dev libpcre2-dev zlib1g-dev cmake g++ pkg-config ninja-build libgl-dev qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtquick-effects
+```
+
+Check your Qt version with `qmake6 -query QT_VERSION`. Ubuntu 22.04 and 24.04 and Debian 12 ship Qt older than 6.5, so on those use the AppImage build below, which builds its own Qt.
+
+**Build and run** (from this folder)
+
+```
+cmake -S . -B build -G Ninja -DARMCHAIR_APP=ON
+cmake --build build -j
+build/armchairiptv
+```
+
+Leave out `-G Ninja` if you did not install Ninja. The build is a Release build unless you say otherwise, and the first one takes a few minutes.
+
+**Tests**
+
+The data core is tested without Qt. After building, run `ctest --test-dir build --output-on-failure`.
+
+**If it does not build**
+
+- *"Could not find Qt6"*: your Qt is missing a part or is older than 6.5. Install the missing package, or point CMake at your Qt with `-DCMAKE_PREFIX_PATH=/path/to/Qt/6.x/gcc_64`.
+- *"Package mpv was not found"*: install the libmpv development package (`libmpv-dev` or `mpv-devel`).
+- *The window opens but the screens are blank or QML errors appear in the terminal*: a Qt QML module is missing. On Debian and Ubuntu that is one of the `qml6-module-*` packages listed above.
 
 ## Where your files are on Linux
 
@@ -36,30 +63,53 @@ Run the tests with `ctest --test-dir build --output-on-failure`.
 
 ## AppImage
 
-`bash tools/build_appimage.sh` makes `ArmchairIPTV-x86_64.AppImage` next to the source folder. It is one script: it sets up an Ubuntu 22.04 system in `~/.cache/armchair-jammy` (needs `bubblewrap`, or `systemd-nspawn` with sudo), builds Qt's libraries and libmpv there the first time (about 30 minutes, about 1 GB of downloads), builds the app and packs it. After the first time it only rebuilds the app (a minute or two).
-Qt and the screens go inside; libmpv and ffmpeg go inside too (built for glibc 2.35, so it runs on Ubuntu 22.04 and anything newer); the graphics drivers come from the computer it runs on.
-`FORCE=1` builds libmpv again, `CLEAN=1` rebuilds the app from nothing, and `bash tools/build_appimage.sh c` runs just one step (a Qt and libraries, b libmpv, c the app, d the AppImage). `tools/make_appimage.sh` is the packer step d uses.
+An AppImage bundles Qt, libmpv and ffmpeg in one file, so it runs on other computers without installing anything. It is built inside an Ubuntu 22.04 system, so it runs on that and anything newer. This is also the way to build on a distribution whose own Qt is too old.
+
+**What you need**: `bash`, `curl`, plenty of free disk space (several GB), an internet connection, and either `bubblewrap` (no sudo needed) or `systemd-nspawn` with sudo. The script makes the Ubuntu system itself, in `~/.cache/armchair-jammy`, so nothing else has to be installed.
+
+From this folder:
+
+```
+bash tools/build_appimage.sh
+```
+
+The first run downloads about 1 GB and builds Qt's libraries and libmpv, which takes about half an hour. Later runs only rebuild the app and take a minute or two.
+The result is `ArmchairIPTV-x86_64.AppImage`, in the folder that contains this one. Make it executable with `chmod +x` and run it.
+
+| Command | What it does |
+|---|---|
+| `FORCE=1 bash tools/build_appimage.sh` | builds Qt's setup and libmpv again, to pick up newer versions |
+| `CLEAN=1 bash tools/build_appimage.sh` | rebuilds the app from nothing |
+| `bash tools/build_appimage.sh c` | runs one step only: `a` Qt and libraries, `b` libmpv, `c` the app, `d` the AppImage |
+
+The graphics drivers are not packed. The AppImage uses the ones on the computer it runs on.
 
 # Windows
 
-## What you need
-- Windows 10 (version 1903 or newer) or Windows 11, 64-bit.
-- [MSYS2](https://www.msys2.org) (the installer; default folder `C:\msys64`).
-- Optional: [Inno Setup 6](https://jrsoftware.org/isinfo.php), if you also want a `setup.exe` rather than just a folder and a zip.
-
 ## Build
-1. Start **MSYS2 UCRT64** from the Start menu (the one with the UCRT64 name, not "MSYS" or "MINGW64").
-2. Update once: `pacman -Syu` (it may ask you to close the window and start it again; do, then run `pacman -Syu` again).
-3. Go to the source folder (a drive appears as `/c/`, `/d/`), for example `cd /c/Users/you/ArmchairIPTV/Armchair-Desktop`.
-4. `bash tools/build_windows.sh`
 
-The first run installs the compiler, Qt and libmpv (10 to 20 minutes). The result:
+**What you need**
 
-- `dist/ArmchairIPTV/armchairiptv.exe`: double-click to run; the whole folder is the program (copy it anywhere).
-- `dist/ArmchairIPTV-windows-x64.zip`: the same folder zipped.
-- `dist/ArmchairIPTV-<version>-setup.exe`: only when Inno Setup is installed.
+- Windows 10 version 1903 or newer, or Windows 11, 64-bit.
+- [MSYS2](https://www.msys2.org). Use the installer and keep the default folder, `C:\msys64`.
+- Optional: [Inno Setup 6](https://jrsoftware.org/isinfo.php), if you also want a `setup.exe` installer. Install it before you build.
 
-`CLEAN=1 bash tools/build_windows.sh` rebuilds from nothing.
+**Steps**
+
+1. Open **MSYS2 UCRT64** from the Start menu. It must be the one called UCRT64, not "MSYS" or "MINGW64".
+2. Update MSYS2 once with `pacman -Syu`. It may ask you to close the window. Open UCRT64 again and run `pacman -Syu` a second time.
+3. Go to the source folder. Drives appear as `/c/`, `/d/` and so on, for example `cd /c/Users/you/ArmchairIPTV/Armchair-Desktop`. A folder name with spaces needs quotes.
+4. Run `bash tools/build_windows.sh`.
+
+The first run installs the compiler, Qt, libmpv and the other libraries with pacman, which takes 10 to 20 minutes and a few GB of disk. Later runs only rebuild the app.
+
+**Result**, in `dist\`:
+
+- `ArmchairIPTV\armchairiptv.exe`: double-click to run. The whole folder is the program, so you can copy it anywhere.
+- `ArmchairIPTV-windows-x64.zip`: the same folder, zipped.
+- `ArmchairIPTV-<version>-setup.exe`: the installer, only if Inno Setup was installed.
+
+`CLEAN=1 bash tools/build_windows.sh` rebuilds from nothing. Windows SmartScreen says "unknown publisher" for an unsigned program: choose More info, then Run anyway.
 
 ## Where your files are on Windows
 - Settings: the registry, `HKEY_CURRENT_USER\Software\dopeiptv` (the same place dopeIPTV on Windows keeps them).
@@ -80,7 +130,7 @@ The first run installs the compiler, Qt and libmpv (10 to 20 minutes). The resul
 
 # Both systems
 
-## Demo mode (for screenshots)
+## Demo mode
 
 `build/armchairiptv --demo --windowed` opens a made-up provider: 24 invented channels in six groups with a week of guide (three days of catch-up), 36 films and 15 shows with posters, plots, cast, seasons and episodes. Nothing in it is a real channel, programme, film or picture, so it is safe to photograph for the README. It needs no account and leaves your own playlists alone.
 
