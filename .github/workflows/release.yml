@@ -33,16 +33,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: ln -s "$PWD/desktop" /src && mkdir /work /out
-      - run: bash /src/tools/jammy/step_a.sh
-      - run: bash /src/tools/jammy/step_b.sh
-      - run: bash /src/tools/jammy/step_c.sh
+      - run: bash /src/tools/build_appimage.sh --inside step_a
+      - run: bash /src/tools/build_appimage.sh --inside step_b
+      - run: bash /src/tools/build_appimage.sh --inside step_c
       - name: Tests
         run: |
           export LD_LIBRARY_PATH="/work/prefix/lib:/work/ffmpeg/lib:$(cat /work/qt-prefix.txt)/lib"
           cmake --build /work/build-app
           ctest --test-dir /work/build-app --output-on-failure
-      - run: bash /src/tools/jammy/step_d.sh
-      - run: mv /out/ArmchairIPTV-cpp-x86_64.AppImage ArmchairIPTV-linux-x86_64.AppImage
+      - run: bash /src/tools/build_appimage.sh --inside step_d
+      - run: mv /out/ArmchairIPTV-x86_64.AppImage ArmchairIPTV-linux-x86_64.AppImage
       - uses: actions/upload-artifact@v7
         with:
           name: linux
