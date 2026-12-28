@@ -86,7 +86,7 @@ fun MovieInfoScreen(m: AppModel) = WithFs {
         val posterH = minOf(H - topY - fs * 2f, panelW * 0.36f * 1.5f)
         val textW = panelW - posterH / 1.5f - fs * 2f
         Column(Modifier.offset(x0, topY).width(textW)) {
-            TitleWithRating(m.vodName(item.name), d.rating.ifEmpty { item.rating }, 1.9f)
+            TitleWithRating(m.vodName(item.name), d.rating.ifEmpty { m.rated(item) }, 1.9f)
             Spacer(Modifier.height(fs * 0.8f))
             val released = d.released.ifEmpty { d.year.ifEmpty { item.year } }
             InfoGrid(listOf(

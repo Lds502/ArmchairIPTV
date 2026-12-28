@@ -34,6 +34,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private val store = Store(app).also { it.setPref("private", ""); it.pref("recprev", "").takeIf { p -> p.isNotEmpty() }?.let { p -> it.setPref("recommend", p); it.setPref("recprev", "") }; it.pref("searchprev", "").takeIf { p -> p.isNotEmpty() }?.let { p -> it.setPref("savesearch", p); it.setPref("searchprev", "") }; Th.lowEnd = deviceLowEnd(app); Th.tvDevice = deviceIsTv(app); Th.load(it); Http.userAgent = UA_STRINGS[it.pref("ua", "default")]?.ifEmpty { null } ?: "ArmchairTV/0.1" }
     var uiRev by mutableIntStateOf(0)
     fun setUi(k: String, v: String) {
+        if (k == "imdb" && v == "on" && !tmdbOn()) {
+            toast("Switch on TMDB and enter its key first (Extra details). IMDb ratings need it for titles the IMDb list cannot place")
+            return
+        }
         if (k == "private") {
             // recommendations are switched off for the length of private viewing, and back to what they were after it
             // and so is remembering searches (the setting reads Off while it lasts, and goes back to what it was)
@@ -46,6 +50,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             }
         }
         if (k.startsWith("tmdb") && k != "tmdbtest") tmdbChanged()
+        if (k == "imdb") { detailCache.clear(); imdbReset(); if (v == "on" && (!Imdb.have(imdbFile()) || !Imdb.haveTitles(imdbTitlesFile()) || System.currentTimeMillis() - imdbFile().lastModified() > Imdb.STALE_MS)) imdbMaybeUpdate(true) }
         store.setPref(k, v); Th.load(store); uiRev++; if (k == "ua" || k.isEmpty()) applyUa(); if (k == "private" || k == "recommend" || k == "privfav" || k == "privcont" || k.isEmpty()) refreshRecCats(); if (k == "vodgroups") reorderVodCats() }
     fun applyUa() { Http.userAgent = UA_STRINGS[store.pref("ua", "default")]?.ifEmpty { null } ?: "ArmchairTV/0.1" }
     fun ui(k: String, d: String): String { uiRev; return store.pref(k, d) }
@@ -312,8 +317,18 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (playing == null) livePreview?.second?.volume = 1f
     }
     private fun keepRecording() = RecordService.show(getApplication(), recording.values.map { it.name })
+    private var lastStopId = ""; private var lastStopMs = 0L
     fun toggleRecord(c: Channel) {
-        recording[c.id]?.let { it.job.cancel(); return }
+        recording[c.id]?.let {
+            // Stop: the recording leaves the list at once (what is still waiting is written to the file in the background).
+            Dbg.i("armchair") { "Rec: stop pressed for '${c.name}' after ${(System.currentTimeMillis() - it.started) / 1000}s" }
+            lastStopId = c.id; lastStopMs = System.currentTimeMillis()
+            recording.remove(c.id); keepRecording()
+            it.job.cancel(); return
+        }
+        // a second press of the same button right after a stop (a key that fires twice) is not a request to start again
+        if (lastStopId == c.id && System.currentTimeMillis() - lastStopMs < 1500) { Dbg.i("armchair") { "Rec: press right after a stop ignored" }; return }
+        Dbg.i("armchair") { "Rec: start for '${c.name}'" }
         val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmm", java.util.Locale.US).format(java.util.Date())
         val name = c.name.replace(Regex("[^A-Za-z0-9]+"), "_").trim('_') + "__" + stamp
         val limit = ui("reclimit", "off").toIntOrNull() ?: 0
@@ -335,7 +350,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             catch (e: Exception) { android.util.Log.w("Rec", "failed: ${e.message}"); val t = "Recording stopped: ${e.message}"; if (playing != null) recNote = t else toast(t) }
             finally {
                 withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { rec.file?.let { if (it.exists() && it.length() < 1024) it.delete() } }
-                recording.remove(c.id); keepRecording(); refreshRecs()
+                Dbg.i("armchair") { "Rec: '${c.name}' finished after ${(System.currentTimeMillis() - rec.started) / 1000}s, ${rec.file?.length() ?: 0} bytes" }
+                if (recording[c.id] === rec) recording.remove(c.id)      // (not a newer recording of the same channel)
+                keepRecording(); refreshRecs()
                 if (pbk != null) pbk.player.setAudioAttributes(PLAYER_AUDIO, true)
                 if (away) appLeft()
             }
@@ -868,7 +885,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
     fun resetSettings() {
         toggleAutoResume(false); guideHours = 24; store.guideHours = 24
-        for (k in listOf("cset","favrow","recprev","searchprev","savesearch","keepon","recpath","theme","accent","appicon","corners","poster","stream","buffer","skip","aspect","fps","alang","slang","slang2","subs","subsize","subpos","subcolour","subbox","vidclocksize","sortby","favfirst","epgshift","epgdays","epgdesc","epgextra","adecoder","udpproxy","logosprio","logosdir","logosfuzzy","uitrans","reconnect","rewind","surround","ua","clean","vodclean","vodprefixes","vodgroups","preview","menu","previewsize","info","usecustom","cbg","ctext","csurface","caccent","motion","backexit","backfull","backplay","privfav","privcont","private","hudsecs","vidclock","blackswitch","histdelay","skipbtn","skip","recentrow","font","navsound","navvol","histrange","vodview","recdir","decoder","normalise","passthrough","groupby","grouporder","pins","layoutstyle","rowlist","rowtitles","guidelite","guidespan","previewside","reclimit","prerec","recommend","interface","touchsize","themeshade","movieinfo","trailers","recrating","listrows","listtext","listwidth","poster","info","tmdb","tmdbmode","tmdbeps","tmdbinfo","tmdblang","exportkey")) store.setPref(k, "")
+        for (k in listOf("cset","favrow","recprev","searchprev","savesearch","keepon","recpath","theme","accent","appicon","corners","poster","stream","buffer","skip","aspect","fps","alang","slang","slang2","subs","subsize","subpos","subcolour","subbox","vidclocksize","sortby","favfirst","epgshift","epgdays","epgdesc","epgextra","adecoder","udpproxy","logosprio","logosdir","logosfuzzy","uitrans","reconnect","rewind","surround","ua","clean","vodclean","vodprefixes","vodgroups","preview","menu","previewsize","info","usecustom","cbg","ctext","csurface","caccent","motion","backexit","backfull","backplay","privfav","privcont","private","hudsecs","vidclock","blackswitch","histdelay","skipbtn","skip","recentrow","font","navsound","navvol","histrange","vodview","recdir","decoder","normalise","passthrough","groupby","grouporder","pins","layoutstyle","rowlist","rowtitles","guidelite","guidespan","previewside","reclimit","prerec","recommend","interface","touchsize","themeshade","movieinfo","trailers","recrating","listrows","listtext","listwidth","poster","info","tmdb","tmdbmode","tmdbeps","tmdbinfo","tmdblang","imdb","exportkey")) store.setPref(k, "")
         Th.load(store); uiRev++; refreshRecCats(); reclean()
         clock24 = true; store.clock24 = true; sortAz = false; store.sortAz = false; showAllGroups()
     }
@@ -1215,7 +1232,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val again = { if (vodCats.getOrNull(vodCat)?.id == "*rec") selectVodCat(vodCat, now = true); homeRecAt = 0L; if (Th.touch && tTab == "home") loadHomeRec() }
         // nothing known yet about what the watched titles are like: ask the provider for them, and do not rank by rating alone
         if (!Reco.hasTaste(prof)) { lookUp(missing, again); return emptyList() }
-        val r = Reco.rank(pool, prof, seen, { metaFor(it) }, minRating = ui("recrating", "7").toDoubleOrNull() ?: 0.0)
+        // with IMDb on, "only rated" and the score go by IMDb's rating (what the title list on this device gives; none when it cannot place a title)
+        var imdbR: Map<String, Double>? = null
+        if (ui("imdb", "off") == "on" && Imdb.have(imdbFile()))
+            imdbR = try { withContext(Dispatchers.IO) { imdbRatesOf(pool) } } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
+        val rates = imdbR
+        val imdbText = { v: VodItem -> rates?.get(v.kind + v.id)?.takeIf { it > 0 }?.let { "%.1f".format(java.util.Locale.US, it) }.orEmpty() }
+        val r = if (rates != null) Reco.rank(pool, prof, seen, { metaFor(it).copy(rating = imdbText(it)) }, minRating = ui("recrating", "7").toDoubleOrNull() ?: 0.0, ratingOf = imdbText)
+                else Reco.rank(pool, prof, seen, { metaFor(it) }, minRating = ui("recrating", "7").toDoubleOrNull() ?: 0.0)
         lookUp(missing + r.unknown, again)
         return r.rows
     }
@@ -1247,7 +1271,37 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         vodSort = sorts[i].first
         if (vodSortable) selectVodCat(vodCat, now = true)
     }
-    private fun sortVod(l: List<VodItem>): List<VodItem> = if (l is VodView) l.sorted(vodSort) { vodName(it) } else when (vodSort) {
+    private suspend fun sortVod(l: List<VodItem>): List<VodItem> =
+        if (vodSort == "rating" && ui("imdb", "off") == "on" && Imdb.have(imdbFile())) withContext(Dispatchers.IO) { sortByImdb(l) } else sortPlain(l)
+    /** Best IMDb rating first (as the title list on this device gives it); a title it cannot place comes last. */
+    private fun sortByImdb(l: List<VodItem>): List<VodItem> {
+        val saved = synchronized(imdbQueue) { HashMap(savedMap()) }
+        Imdb.Titles(imdbTitlesFile(), imdbFile()).use { t ->
+            val key = { v: VodItem -> imdbRateOf(v, t, saved) }
+            return if (l is VodView) l.sortedByKey(key) else l.map { it to key(it) }.sortedByDescending { it.second }.map { it.first }
+        }
+    }
+    private val imdbSortCache = java.util.concurrent.ConcurrentHashMap<String, Double>()      // title -> IMDb rating (-1: none), kept for the run
+    private fun imdbRateOf(v: VodItem, t: Imdb.Titles, saved: Map<String, String>): Double {
+        val k = v.kind + v.id
+        imdbSortCache[k]?.let { return it }
+        var tt = saved[k]?.takeIf { it != "-" } ?: ""      // what a film page settled, or TMDB said, comes first
+        try {
+            val (title, ty) = Tmdb.searchTitle(v.name)
+            if (tt.isEmpty() && t.usable) tt = t.match(v.kind != "movie", title, v.year.take(4).toIntOrNull() ?: ty, v.rating.toDoubleOrNull() ?: 0.0)
+        } catch (_: Exception) {}
+        val r = (if (tt.isEmpty()) null else Imdb.rating(imdbFile(), tt))?.takeIf { it > 0 } ?: -1.0
+        imdbSortCache[k] = r
+        return r
+    }
+    /** IMDb's rating for each of [l] (by kind and id), for the ones it can place. */
+    private fun imdbRatesOf(l: List<VodItem>): Map<String, Double> {
+        val saved = synchronized(imdbQueue) { HashMap(savedMap()) }
+        val out = HashMap<String, Double>()
+        Imdb.Titles(imdbTitlesFile(), imdbFile()).use { t -> for (v in l) imdbRateOf(v, t, saved).takeIf { it > 0 }?.let { out[v.kind + v.id] = it } }
+        return out
+    }
+    private fun sortPlain(l: List<VodItem>): List<VodItem> = if (l is VodView) l.sorted(vodSort) { vodName(it) } else when (vodSort) {
         "rating" -> l.sortedByDescending { it.rating.toDoubleOrNull() ?: -1.0 }
         "year" -> l.sortedByDescending { it.year.toDoubleOrNull() ?: -1.0 }
         "name" -> l.sortedBy { vodName(it.name).lowercase() }
@@ -1439,18 +1493,199 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun detailFor(i: VodItem): VodItem {
         detailCache[i.kind + i.id]?.let { return it }
+        imdbMaybeUpdate(false)
         val l = currentLogin ?: return i
         var d = try { withContext(Dispatchers.IO) { Vod.detail(l, i) } } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { i }
+        val imdbOn = ui("imdb", "off") == "on"
+        var foundImdb = ""
+        // IMDb's number for this title, found the same way as for the poster: its own title list, then what TMDB said before, then a strict
+        // TMDB search (asked once and remembered). No match means no rating.
+        var imdbTt = ""
+        if (imdbOn) {
+            val year = d.year.take(4).toIntOrNull() ?: i.year.take(4).toIntOrNull()      // the film's own info knows the year better than the list does
+            imdbTt = try { withContext(Dispatchers.IO) { imdbLocal(i, year) } } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { "" }
+            if (imdbTt == "-") imdbTt = ""         // asked before: no match, so no rating
+            else if (imdbTt.isEmpty()) tmdbClient("info")?.let { c ->
+                imdbTt = try {
+                    withContext(Dispatchers.IO) {
+                        val k = i.kind + i.id
+                        val t = c.imdbId(if (i.kind == "movie") "movie" else "tv", i.name, year, i.rating.toDoubleOrNull() ?: 0.0)
+                        synchronized(imdbQueue) { savedMap()[k] = t.ifEmpty { "-" }; Imdb.appendSaved(imdbSavedFile(), k, t) }
+                        t
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { tmdbProblem(e); "" }
+            }
+        }
         tmdbClient("info")?.let { c ->
             d = try {
-                withContext(Dispatchers.IO) {
-                    val t = c.forTitle(if (i.kind == "movie") "movie" else "tv", i.name, d.year.take(4).toIntOrNull())
-                    Tmdb.mergeDetail(d, t, ui("tmdbmode", "fill"))
-                }
+                withContext(Dispatchers.IO) { Tmdb.mergeDetail(d, c.forTitle(if (i.kind == "movie") "movie" else "tv", i.name, d.year.take(4).toIntOrNull()), ui("tmdbmode", "fill")) }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { tmdbProblem(e); d }
+        }
+        if (imdbOn) {      // only IMDb's rating is shown: what was found, or nothing
+            val r = if (imdbTt.isEmpty()) null else withContext(Dispatchers.IO) { Imdb.rating(imdbFile(), imdbTt) }
+            if (r != null && r > 0) foundImdb = "%.1f".format(java.util.Locale.US, r)
+            imdbRatings[i.kind + i.id] = foundImdb      // the page knows more than the poster (the year, above all): the poster shows what the page found
+            d = d.copy(rating = foundImdb)
+            if (imdbTt.isNotEmpty()) {      // what the page settled is kept: the lists use it from now on
+                val k = i.kind + i.id
+                withContext(Dispatchers.IO) { synchronized(imdbQueue) { if (savedMap()[k] != imdbTt) { savedMap()[k] = imdbTt; Imdb.appendSaved(imdbSavedFile(), k, imdbTt) } } }
+            }
+            // sorted by IMDb's rating: a title the page re-rated goes to where it now belongs
+            val newR = foundImdb.toDoubleOrNull() ?: -1.0
+            val oldR = imdbSortCache.put(i.kind + i.id, newR)
+            val catId = vodCats.getOrNull(vodCat)?.id
+            if (oldR != newR && vodSort == "rating" && catId != "*rec" && catId != "*fav" && catId != "*cont" && vodItems.any { it.kind == i.kind && it.id == i.id }) {
+                val again = withContext(Dispatchers.IO) { sortByImdb(vodItems) }
+                vodItems = again
+            }
         }
         detailCache[i.kind + i.id] = d
         return d
+    }
+
+    // -- IMDb ratings (Imdb.kt): IMDb's free ratings and title lists, downloaded by the app and kept small on disk -----------
+    /** IMDb's rating for each poster looked up this run ("" when it has none). */
+    val imdbRatings = mutableStateMapOf<String, String>()
+    /** Counts the times what was looked up was thrown away, so the posters ask again. */
+    var imdbRev by mutableIntStateOf(0)
+        private set
+    private val imdbAsked = HashSet<String>()
+    private val imdbQueue = java.util.ArrayDeque<VodItem>()      // to be matched in the title list (quick); also the lock for the three below
+    private val imdbSlow = java.util.ArrayDeque<VodItem>()       // the list could not place these: TMDB is asked (slow), after the quick ones
+    private var imdbSaved: HashMap<String, String>? = null       // what TMDB answered before ("tt..." or "-"), loaded from disk when first needed
+    private var imdbJob: Job? = null
+    private fun savedMap(): HashMap<String, String> = imdbSaved ?: Imdb.loadSaved(imdbSavedFile()).also { imdbSaved = it }     // (call under the lock)
+    private fun imdbReset() {
+        imdbAsked.clear(); synchronized(imdbQueue) { imdbQueue.clear(); imdbSlow.clear(); imdbSaved = null }; imdbSortCache.clear(); imdbRatings.clear(); imdbRev++
+    }
+    /** The rating a poster shows: the provider's, or with IMDb on only IMDb's (nothing until found, and when there is none). */
+    fun rated(v: VodItem): String { if (ui("imdb", "off") != "on") return v.rating; return imdbRatings[v.kind + v.id].orEmpty() }
+    /** A poster came into view: look its IMDb rating up in the background (newest first; each answer is kept for the run). */
+    fun wantImdb(v: VodItem) {
+        if (ui("imdb", "off") != "on" || imdbBusy) return                 // (while the lists are coming, the posters wait)
+        val k = v.kind + v.id
+        if (k in imdbRatings || !imdbAsked.add(k)) return
+        if (!Imdb.have(imdbFile())) { imdbAsked.remove(k); return }      // the file is still coming
+        synchronized(imdbQueue) {
+            imdbQueue.addLast(v)
+            while (imdbQueue.size > 400) imdbQueue.pollFirst()?.let { imdbAsked.remove(it.kind + it.id) }       // scrolled away long ago: asked again if it comes back
+        }
+        imdbKick(tmdbClient("info"))       // (may be none: the title list does most of the work, TMDB only places what it could not)
+    }
+    /** IMDb's number for [v] from the title list on this device, else from what TMDB said before; "" when neither knows (or TMDB said there is none). */
+    private fun imdbLocal(v: VodItem, year: Int?): String {
+        val s = synchronized(imdbQueue) { savedMap()[v.kind + v.id] }
+        if (s != null && s != "-") return s      // what a film page settled, or TMDB said, comes first
+        val (title, ty) = Tmdb.searchTitle(v.name)
+        Imdb.Titles(imdbTitlesFile(), imdbFile()).use { t ->
+            if (t.usable) { val tt = t.match(v.kind != "movie", title, year ?: ty, v.rating.toDoubleOrNull() ?: 0.0); if (tt.isNotEmpty()) return tt }
+        }
+        return s ?: ""        // "-" when TMDB was asked before and could not tell either
+    }
+    private fun imdbKick(c: Tmdb.Client?) {
+        if (imdbJob != null) return
+        val file = imdbFile()
+        imdbJob = viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                Imdb.Titles(imdbTitlesFile(), file).use { titles ->
+                    while (true) {
+                        var slow = false
+                        val v = synchronized(imdbQueue) { imdbQueue.pollLast() ?: (if (c != null) imdbSlow.pollLast()?.also { slow = true } else null) } ?: break
+                        val k = v.kind + v.id
+                        try {
+                            val year = v.year.take(4).toIntOrNull()
+                            val pr = v.rating.toDoubleOrNull() ?: 0.0
+                            var tt = ""
+                            var later = false
+                            val dropped = ArrayList<String>()
+                            if (!slow) {
+                                val (title, ty) = Tmdb.searchTitle(v.name)
+                                if (titles.usable) tt = titles.match(v.kind != "movie", title, year ?: ty, pr)
+                                if (tt.isEmpty()) {
+                                    var saved: String? = null; var queued = false
+                                    synchronized(imdbQueue) {
+                                        saved = savedMap()[k]
+                                        if (saved == null && c != null) {
+                                            imdbSlow.addLast(v); queued = true
+                                            while (imdbSlow.size > 80) imdbSlow.pollFirst()?.let { dropped.add(it.kind + it.id) }
+                                        }
+                                    }
+                                    val sv = saved
+                                    if (sv != null) { if (sv != "-") tt = sv }                    // asked of TMDB before
+                                    else if (queued) later = true
+                                }
+                            } else {
+                                tt = c!!.imdbId(if (v.kind == "movie") "movie" else "tv", v.name, year, pr)
+                                synchronized(imdbQueue) { savedMap()[k] = tt.ifEmpty { "-" }; Imdb.appendSaved(imdbSavedFile(), k, tt) }
+                            }
+                            if (dropped.isNotEmpty()) withContext(Dispatchers.Main) { imdbAsked.removeAll(dropped.toSet()) }
+                            if (later) continue                       // not known yet: the poster stays as it is until TMDB has been asked
+                            val r = if (tt.isEmpty()) null else Imdb.rating(file, tt)
+                            val text = if (r != null && r > 0) "%.1f".format(java.util.Locale.US, r) else ""
+                            withContext(Dispatchers.Main) { imdbRatings[k] = text }
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (e: Exception) {            // TMDB is not answering: ask again later, not now
+                            withContext(Dispatchers.Main) { imdbAsked.clear(); tmdbProblem(e) }
+                            synchronized(imdbQueue) { imdbQueue.clear(); imdbSlow.clear() }
+                            break
+                        }
+                    }
+                }
+            }
+            imdbJob = null
+            if (synchronized(imdbQueue) { imdbQueue.isNotEmpty() || (c != null && imdbSlow.isNotEmpty()) }) imdbKick(c)         // something came in while it was finishing
+        }
+    }
+    var imdbNote by mutableStateOf("")
+    private var imdbBusy = false
+    private var imdbTried = false
+    fun imdbFile() = java.io.File(getApplication<Application>().filesDir, "imdb_ratings.bin")
+    fun imdbTitlesFile() = java.io.File(getApplication<Application>().filesDir, "imdb_titles.bin")
+    fun imdbSavedFile() = java.io.File(getApplication<Application>().filesDir, "imdb_found.tsv")
+    fun imdbStatus(): String {
+        if (imdbNote.isNotEmpty()) return imdbNote
+        val f = imdbFile()
+        if (!Imdb.have(f)) return "Not downloaded yet. Enter downloads it"
+        val days = ((System.currentTimeMillis() - f.lastModified()) / 86_400_000L).toInt()
+        val names = if (Imdb.haveTitles(imdbTitlesFile())) ", ${Imdb.countTitles(imdbTitlesFile())} names" else ", no title list yet"
+        return "${Imdb.count(f)} ratings$names, " + if (days <= 0) "updated today" else "updated $days days ago"
+    }
+    /** On: get the files when they are not here, and renew them when a month old (once a run); [force] downloads them now. */
+    fun imdbMaybeUpdate(force: Boolean) {
+        if (ui("imdb", "off") != "on" && !force || imdbBusy) return
+        val f = imdbFile(); val tf = imdbTitlesFile()
+        if (!force) {
+            if (imdbTried) return
+            if (Imdb.have(f) && Imdb.haveTitles(tf) && System.currentTimeMillis() - f.lastModified() < Imdb.STALE_MS) return
+            imdbTried = true
+        }
+        imdbBusy = true; imdbNote = "Downloading the ratings..."
+        viewModelScope.launch {
+            var saved = false      // the ratings are in place, whatever happens to the title list
+            val err = withContext(Dispatchers.IO) {
+                try {
+                    val built = Http.client.newCall(okhttp3.Request.Builder().url(Imdb.URL).header("User-Agent", "ArmchairIPTV").build()).execute().use { r ->
+                        if (!r.isSuccessful) Imdb.Built("IMDb answered ${r.code}", LongArray(0)) else Imdb.build(r.body!!.byteStream(), f)
+                    }
+                    if (built.error.isNotEmpty()) built.error
+                    else {
+                        saved = true
+                        synchronized(imdbQueue) { Imdb.forgetMisses(imdbSavedFile()); imdbSaved = null }      // a new list may place what TMDB could not
+                        imdbNote = "Loading IMDb names... 0%"
+                        // the title list is big (every title IMDb has): read as it arrives; only films and shows with a rating are kept
+                        Http.client.newCall(okhttp3.Request.Builder().url(Imdb.TITLES_URL).header("User-Agent", "ArmchairIPTV").build()).execute().use { r ->
+                            if (!r.isSuccessful) "the ratings are in, but IMDb's title list answered ${r.code}"
+                            else {
+                                val body = r.body!!
+                                val x = Imdb.buildTitles(Imdb.Counting(body.byteStream(), body.contentLength()) { imdbNote = it }, built.votes, tf)
+                                if (x.isEmpty()) "" else "the ratings are in, but $x"
+                            }
+                        }
+                    }
+                } catch (e: Exception) { "Can't download the IMDb lists: ${e.message}" }
+            }
+            imdbBusy = false; imdbNote = err; detailCache.clear(); if (saved) imdbReset()
+        }
     }
 
     // -- TMDB: what the provider leaves out -------------------------------------------------

@@ -100,8 +100,8 @@ fun TouchSearch(m: AppModel) = WithFs {
             for (i in 0 until shown) when (k) {
                 "channels" -> { val c = channels[i]; val on = m.epg?.now(c, now)?.title
                     out += TRes("row", k, i, c.logo, (if (c.num > 0) "${c.num}   " else "") + c.name, if (on != null) "On now: $on" else "") }
-                "movies" -> { val v = movies[i]; out += TRes("row", k, i, v.icon, m.vodName(v.name), listOf(v.year, if (v.rating.isNotBlank()) "★ ${v.rating}" else "").filter { it.isNotBlank() }.joinToString("   "), true) }
-                "shows" -> { val v = shows[i]; out += TRes("row", k, i, v.icon, m.vodName(v.name), listOf(v.year, if (v.rating.isNotBlank()) "★ ${v.rating}" else "").filter { it.isNotBlank() }.joinToString("   "), true) }
+                "movies" -> { val v = movies[i]; out += TRes("row", k, i, v.icon, m.vodName(v.name), listOf(v.year, if (m.rated(v).isNotBlank()) "★ ${m.rated(v)}" else "").filter { it.isNotBlank() }.joinToString("   "), true) }
+                "shows" -> { val v = shows[i]; out += TRes("row", k, i, v.icon, m.vodName(v.name), listOf(v.year, if (m.rated(v).isNotBlank()) "★ ${m.rated(v)}" else "").filter { it.isNotBlank() }.joinToString("   "), true) }
                 else -> { val (c, p) = guide[i]
                     val day = if (p.start <= now && now < p.stop) "On now" else dayFmt.format(Date(p.start))
                     out += TRes("row", k, i, c.logo, p.title, "${c.name}  •  $day ${clock(p.start)} - ${clock(p.stop)}") }

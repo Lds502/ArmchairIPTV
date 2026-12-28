@@ -111,7 +111,7 @@ fun SettingsScreen(m: AppModel) = WithFs {
             opt("privcont", "Continue watching in private viewing", "Show Continue watching under Movies and Shows during private viewing (nothing new is added to it). Off hides it until private viewing ends.", "privcont", "off", ONOFF),
             head("Recommendations"),
             opt("recommend", "Recommendations", "A \"Recommended for you\" list in Movies and Shows, worked out on this device from what you watch. Off, or in private viewing, nothing is learned or shown.", "recommend", "on", ONOFF),
-            opt("recrating", "Suggest only rated", "Recommended for you leaves out titles the provider rates below this. Titles with no rating still show.", "recrating", "7", RECRATING_OPTS),
+            opt("recrating", "Suggest only rated", "Recommended for you leaves out titles the provider rates below this (IMDb's rating, when IMDb ratings are on). Titles with no rating still show.", "recrating", "7", RECRATING_OPTS),
             head("Searches"),
             opt("savesearch", "Remember previous searches", "Search lists your last searches while its box is empty. Off keeps none and clears the list. Private viewing switches it off while it lasts, and it goes back afterwards.", "savesearch", "on", ONOFF) { if (m.ui("savesearch", "on") == "off") m.clearSearches() },
             SRow("clearsearch", "Clear previous searches", "OK twice empties the list of previous searches shown in Search.", "action", if (m.recentSearches.isEmpty()) "None saved" else "${m.recentSearches.size} saved", confirm = true, act = { m.clearSearches() }),
@@ -168,6 +168,11 @@ fun SettingsScreen(m: AppModel) = WithFs {
                 opt("tmdbeps", "TMDB for episodes", "Episode titles, descriptions, pictures, lengths and air dates.", "tmdbeps", "on", ONOFF),
                 opt("tmdbinfo", "TMDB for movies and shows", "Plot, cast, director, genre, rating and backdrop.", "tmdbinfo", "on", ONOFF),
                 opt("tmdblang", "TMDB language", "The language TMDB answers in. Changing it asks again for each title.", "tmdblang", "en-GB", Tmdb.LANGS))
+            else emptyArray<SRow>()),
+            head("IMDb ratings"),
+            opt("imdb", "IMDb ratings", "Shows IMDb's rating instead of the provider's, on the posters and on a film's or show's page. The provider's rating is never shown; a title that cannot be matched to IMDb shows none. When switched on, the app downloads IMDb's free ratings and title lists (a large download, read as it arrives; only a few tens of MB are kept) and matches titles by name and year on this device, so ratings appear at once. Needs TMDB switched on with its key (above): titles the list cannot place are asked of TMDB once and remembered. Renewed monthly; IMDb allows it for personal, non-commercial use.", "imdb", "off", ONOFF),
+            *(if (m.ui("imdb", "off") == "on") arrayOf(
+                SRow("imdbupdate", "Update the IMDb ratings", "Downloads IMDb's ratings and title lists now. Enter updates.", "action", m.imdbStatus(), act = { m.imdbMaybeUpdate(true) }))
             else emptyArray<SRow>()))
         "live" -> listOf(pg("streaming"), pg("recording"), pg("channels"), pg("guide"))
         "playlists" -> listOf(

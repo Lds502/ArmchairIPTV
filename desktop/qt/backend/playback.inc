@@ -14,6 +14,7 @@ bool playing_ = false, paused_ = false, buffering_ = false, vod_ = false, got_fr
      player_idle_ = true, osd_pending_ = false;
 std::string title_, now_;
 double pos_ = 0, dur_ = 0, fps_ = 0, stall_t0_ = 0;
+double last_pos_ = 0;  // the last place mpv reported for this file: its time-pos is gone once the file has ended
 int stalls_ = 0;
 double pos_at_ = 0;
 Json video_, audio_;
@@ -98,6 +99,9 @@ void setup_player() {
     once(digit_timer_, 1500, [this] { guarded("digits", [&] { commit_digits(); }); });
     once(stall_timer_, STALL_SECS * 1000, [this] { guarded("stalled", [&] { stalled(); }); });
     jump_timer_.setSingleShot(true);
+    imdb_flush_.setSingleShot(true);
+    imdb_flush_.setInterval(250);  // the ratings found meanwhile reach the grid together
+    connect(&imdb_flush_, &QTimer::timeout, this, [this] { items.ratingsChanged(); });
     jump_timer_.setInterval(400);
     connect(&jump_timer_, &QTimer::timeout, this, [this] { guarded("jump", [&] { flush_jump(); }); });
     delay_timer_.setInterval(1000);
@@ -203,6 +207,7 @@ void start_url(std::string url, const std::string& title, bool vod, double start
     afr_pending_ = 0;
     player_->start_at = start_at;
     pos_ = vod ? std::max(0.0, start_at) : 0;
+    last_pos_ = pos_;
     dur_ = 0;
     paused_ = false;
     pos_at_ = mono();
@@ -383,6 +388,7 @@ void on_prop(const std::string& name, const Json& value) {
         double nv = value.truthy() ? value.number() : 0.0;
         if (nv != pos_) pos_at_ = mono();
         pos_ = nv;
+        if (nv > 0) last_pos_ = nv;
         if (hold_) {
             auto h = held_();
             if (h && std::fabs(nv + catchup_base() - *h) < 3.0) hold_.reset();

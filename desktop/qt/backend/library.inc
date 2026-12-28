@@ -186,6 +186,8 @@ struct RecPlan {
     std::string pid;
     std::vector<Json> lost;
     std::shared_ptr<rec::MetaFetcher> fetcher;
+    bool imdb = false;  // IMDb ratings are on: "only rated" goes by IMDb's rating
+    std::string imdb_ratings, imdb_titles, imdb_saved;
 };
 RecPlan rec_plan(const std::string& sec) {  // everything the background work needs, read here on the window thread
     rec::Taste* t = taste();
@@ -199,6 +201,12 @@ RecPlan rec_plan(const std::string& sec) {  // everything the background work ne
     p.minrating = f ? *f : 0.0;
     p.cats = t->top_cats(kind);
     p.pid = catalog()->pid;
+    if (pref("imdb") == "on" && imdb::Ratings(imdb_file()).have()) {
+        p.imdb = true;
+        p.imdb_ratings = imdb_file();
+        p.imdb_titles = imdb_titles_file();
+        p.imdb_saved = imdb_saved_file();
+    }
     for (const auto& kv : t->missing_meta()) {
         Json o = Json::object();
         o.set("kind", Json(kv.first));
@@ -215,14 +223,21 @@ std::vector<Json> recommend_rows(Catalog& cat, const std::string& sec, const Rec
         pool.insert(pool.end(), v.begin(), v.end());
     }
     if (pool.empty()) pool = cat.vod_items(sec, "", 600);
+    else if (pool.size() < 150) {  // the categories you watch are small: add the provider's own list, so there is something to choose from
+        auto more = cat.vod_items(sec, "", 600);
+        pool.insert(pool.end(), more.begin(), more.end());
+    }
+    if (plan.imdb) imdb_prerate(pool, plan.imdb_ratings, plan.imdb_titles, plan.imdb_saved);  // IMDb's rating for the "only rated" setting
     rec::MetaCache& cache = meta_cache();
     std::string pid = plan.pid;
-    auto meta_of = [&cache, pid](const Json& r) {
+    const bool imdb_on = plan.imdb;
+    auto meta_of = [&cache, pid, imdb_on](const Json& r) {
         Json m = cache.get(rec::MetaCache::key(pid, py_str(r.get("kind")), r.get("id")));
         std::vector<std::string> keys = rec::KEEP;
         keys.push_back("name");
         for (const auto& k : keys)
             if (r.get(k).truthy()) m.set(k, r.get(k));
+        if (imdb_on && r.has("imdbr")) m.set("rating", r.get("imdbr"));  // with IMDb on, only IMDb's rating counts towards the score
         return m;
     };
     if (!rec::has_taste(plan.prof)) {
@@ -232,7 +247,7 @@ std::vector<Json> recommend_rows(Catalog& cat, const std::string& sec, const Rec
         plan.fetcher->submit(plan.lost);
         return {};
     }
-    auto ranked = rec::rank(pool, plan.prof, plan.seen, meta_of, 80, plan.minrating);
+    auto ranked = rec::rank(pool, plan.prof, plan.seen, meta_of, 80, plan.minrating, plan.imdb ? "imdbr" : "rating");
     plan.fetcher->submit(ranked.second);
     log_line("recommendations (" + sec + "): from " + std::to_string(pool.size()) + " titles in " +
              std::to_string(plan.cats.size()) + " categories; " + std::to_string(ranked.second.size()) + " still unknown");
@@ -341,6 +356,129 @@ std::shared_ptr<tmdb::Tmdb> tmdb_client(const std::string& part = "") {
         tmdb_ = std::make_shared<tmdb::Tmdb>(key, pref("tmdblang"), app_dir() + "/tmdb", nullptr, nullptr, tmdb_http_.get());
     }
     return tmdb_;
+}
+// ---- IMDb ratings (core/imdb.h): IMDb's free ratings and title lists, downloaded by this app and kept small on disk
+void imdb_reset() {  // what was looked up no longer holds (the setting changed, or the files did): the posters ask again
+    imdb_asked_.clear();
+    items.imdb_rating.clear();
+    {
+        std::lock_guard<std::mutex> lk(imdb_mx_);
+        imdb_jobs_.clear();
+        imdb_slow_.clear();
+        imdb_saved_.clear();
+        imdb_saved_loaded_ = false;
+    }
+    items.imdb_on = pref("imdb") == "on";
+    items.ratingsChanged();
+    imdb_rev_++;
+    emit imdbChanged();
+}
+std::string imdb_note_;
+bool imdb_busy_ = false, imdb_tried_ = false;
+std::string imdb_file() const {
+    return app_dir() + "/imdb_ratings.bin";
+}
+std::string imdb_titles_file() const {
+    return app_dir() + "/imdb_titles.bin";
+}
+std::string imdb_saved_file() const {  // what TMDB answered for titles the list could not place
+    return app_dir() + "/imdb_found.tsv";
+}
+std::string imdb_status() const {
+    if (!imdb_note_.empty()) return imdb_note_;
+    imdb::Ratings r(imdb_file());
+    if (!r.have()) return "Not downloaded yet. Enter downloads it";
+    double age = r.age(static_cast<double>(std::time(nullptr)));
+    int days = age > 0 ? static_cast<int>(age / 86400) : 0;
+    imdb::Titles t(imdb_titles_file());
+    return std::to_string(r.count()) + " ratings" + (t.have() ? ", " + std::to_string(t.count()) + " names" : ", no title list yet") + ", " +
+           (days == 0 ? "updated today" : "updated " + std::to_string(days) + " days ago");
+}
+void imdb_update() {
+    if (imdb_busy_) return;
+    imdb_busy_ = true;
+    imdb_note_ = "Downloading the ratings...";
+    bump();
+    const std::string path = imdb_file(), tpath = imdb_titles_file(), spath = imdb_saved_file();
+    workers_.run([this, path, tpath, spath] {
+        std::string err;
+        bool saved = false;  // the ratings are in place, whatever happens to the title list
+        try {
+            QtHttp http;
+            HttpRequest rq;
+            rq.url = imdb::URL;
+            rq.headers = {{"User-Agent", "ArmchairIPTV"}};
+            rq.connect_timeout = 15;
+            rq.read_timeout = 60;
+            HttpResponse resp = http.send(rq);
+            imdb::Builder b;
+            if (resp.status != 200) {
+                err = "IMDb answered " + std::to_string(resp.status);
+            } else if (!imdb::read_gz(resp.body, b)) {
+                err = "the IMDb file did not unpack";
+            } else {
+                b.finish();
+                resp.body = std::string();
+                err = imdb::save_ratings(b, path);
+                saved = err.empty();
+            }
+            if (saved) {
+                imdb::forget_misses(spath);  // a new list may place what TMDB could not; the ones it did place stay
+                // the title list is big (every title IMDb has): read as it arrives, only films and shows with a rating are kept
+                imdb::TitleBuilder tb(b.votes);
+                imdb::GzFeed gz;
+                HttpRequest tq;
+                tq.url = imdb::TITLES_URL;
+                tq.headers = {{"User-Agent", "ArmchairIPTV"}};
+                tq.connect_timeout = 15;
+                tq.read_timeout = 60;
+                tq.on_chunk = [&](const char* p, size_t n) { return gz.feed(p, n, tb); };
+                auto last = std::make_shared<int>(-1);
+                tq.on_data = [this, last](long long got, long long total) {
+                    int shown = total > 0 ? static_cast<int>(got * 100 / total) : static_cast<int>(got >> 20);
+                    if (shown == *last) return;
+                    *last = shown;
+                    std::string note = total > 0 ? "Loading IMDb names... " + std::to_string(shown) + "%"
+                                                 : "Loading IMDb names... " + std::to_string(shown) + " MB";
+                    post([this, note] {
+                        if (!imdb_busy_) return;
+                        imdb_note_ = note;
+                        bump();
+                    });
+                };
+                post([this] {
+                    imdb_note_ = "Loading IMDb names... 0%";
+                    bump();
+                });
+                HttpResponse tr = http.send(tq);
+                if (tr.status != 200) err = "the ratings are in, but IMDb's title list answered " + std::to_string(tr.status);
+                else if (!gz.done()) err = "the ratings are in, but IMDb's title list ended early";
+                else {
+                    std::string e = imdb::save_titles(tb, tpath);
+                    if (!e.empty()) err = "the ratings are in, but " + e;
+                }
+            }
+        } catch (const std::exception& e) {
+            err = std::string("Can't download the IMDb lists: ") + e.what();
+        }
+        post([this, err, saved] {
+            imdb_busy_ = false;
+            imdb_note_ = err;
+            if (!err.empty()) log_line("IMDb: " + err);
+            detail_cache_.clear();  // pages seen before the files arrived are made again
+            if (saved) imdb_reset();
+            bump();
+            if (saved && !detail_id_.empty() && detail_index_ >= 0) loadDetail(detail_index_);
+        });
+    });
+}
+void imdb_maybe_update() {  // on: get the files when they are not here, and renew them when a month old (once a run)
+    if (pref("imdb") != "on" || imdb_busy_ || imdb_tried_) return;
+    imdb::Ratings r(imdb_file());
+    double age = r.have() ? r.age(static_cast<double>(std::time(nullptr))) : -1;
+    if (r.have() && imdb::Titles(imdb_titles_file()).have() && age < imdb::STALE) return;
+    imdb_tried_ = true;
+    imdb_update();
 }
 void tmdb_problem(const std::string& what) {  // TMDB trouble never stops the screen from showing what the provider sent
     log_line("TMDB: " + what);

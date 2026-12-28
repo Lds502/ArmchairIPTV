@@ -25,6 +25,7 @@
 #include <fstream>
 #include <sstream>
 #include <memory>
+#include <deque>
 #include <mutex>
 #include <regex>
 #ifndef _WIN32
@@ -44,6 +45,7 @@
 #include "../core/prefs.h"
 #include "../core/privacy.h"
 #include "../core/recommend.h"
+#include "../core/imdb.h"
 #include "../core/tmdb.h"
 #include "../core/guide_fetch.h"
 #include "workers.h"
@@ -743,6 +745,8 @@ public:
                 run_library_check();
             else if (sid == "tmdbtest")
                 run_tmdb_check();
+            else if (sid == "imdbupdate")
+                imdb_update();
             else if (sid == "exportsettings")
                 export_settings();
             else if (sid == "importsettings")
@@ -1003,6 +1007,7 @@ public:
                 rows.push(r);
             }
             raw.set("fileRows", rows);
+            if (pref("imdb") == "on") raw.set("rating", Json(""));  // only IMDb's is shown
             auto cached = detail_cache_.find(key);
             if (cached != detail_cache_.end()) {
                 const Json c = cached->second;
@@ -1016,7 +1021,11 @@ public:
             if (!movie && !tm) return;
             const Json base = detail_raw_;
             std::string mode = pref("tmdbmode");
-            work("detail", ++detail_seq_, [this, cat, item, key, movie, tm, base, mode](Payload& p) {
+            imdb_maybe_update();
+            const std::string imdb_path = pref("imdb") == "on" ? imdb_file() : std::string();
+            const std::string imdb_titles = imdb_titles_file(), imdb_saved = imdb_saved_file();
+            const double provider_rating = py_float(or_(item.get("rating"), Json(0))).value_or(0.0);
+            work("detail", ++detail_seq_, [this, cat, item, key, movie, tm, base, mode, imdb_path, imdb_titles, imdb_saved, provider_rating](Payload& p) {
                 Json got = Json::object();
                 if (movie) {
                     try {
@@ -1025,12 +1034,71 @@ public:
                         got = Json::object();
                     }
                 }  // a panel without vod_info
+                std::string imdb_rating;
+                std::string y = cp_prefix(py_str(or_(base.get("year"), or_(got.get("year"), Json("")))), 4);
+                std::optional<long long> year;
+                if (y.size() == 4 && std::all_of(y.begin(), y.end(), [](char ch) { return ch >= '0' && ch <= '9'; })) year = std::stoll(y);
+                // IMDb's number for this title, found the same way as for the poster: its own title list, then what TMDB said before, then
+                // a strict TMDB search (asked once and remembered). No match means no rating.
+                std::string imdb_tt;
+                bool asked_before = false;
+                if (imdb_path.size()) {
+                    try {
+                        imdb::Ratings ratings(imdb_path);
+                        imdb::Titles titles(imdb_titles);
+                        auto [title, ty] = tmdb::search_title(Json(py_str(item.get("name"))));
+                        // the year from the film's own info when it has one (better than the list's), else the list's, else the name's
+                        std::optional<long long> iy = year;
+                        if (!iy) {
+                            std::string iys = cp_prefix(py_str(item.get("year")), 4);
+                            if (iys.size() == 4 && std::all_of(iys.begin(), iys.end(), [](char ch) { return ch >= '0' && ch <= '9'; })) iy = std::stoll(iys);
+                        }
+                        std::string why;
+                        imdb_tt = titles.match(!movie, title, iy ? iy : ty, provider_rating, &ratings, &why);
+                        if (diagnostics()) {
+                            std::string line = "IMDb: page for '" + py_str(item.get("name")) + "' (list year '" + py_str(item.get("year")) + "'): searched '" + title + "' " +
+                                               (iy ? std::to_string(*iy) : ty ? std::to_string(*ty) + " (from the name)" : std::string("no year")) + ": " + why;
+                            post([this, line] { log_line(line); });
+                        }
+                        if (imdb_tt.empty()) {
+                            auto sv = imdb::load_saved(imdb_saved);
+                            auto f = sv.find(ItemModel::key_of(item));
+                            if (f != sv.end()) {
+                                asked_before = true;
+                                if (f->second != "-") imdb_tt = f->second;
+                            }
+                        }
+                    } catch (const std::exception&) {
+                    }
+                    if (imdb_tt.empty() && !asked_before && tm) {
+                        try {
+                            std::optional<long long> iy = year;
+                            if (!iy) {
+                                std::string iys = cp_prefix(py_str(item.get("year")), 4);
+                                if (iys.size() == 4 && std::all_of(iys.begin(), iys.end(), [](char ch) { return ch >= '0' && ch <= '9'; })) iy = std::stoll(iys);
+                            }
+                            imdb_tt = tm->imdb_id(movie ? "movie" : "tv", Json(py_str(item.get("name"))), iy, provider_rating);
+                            std::lock_guard<std::mutex> lk(imdb_mx_);
+                            if (imdb_saved_loaded_) imdb_saved_[ItemModel::key_of(item)] = imdb_tt.empty() ? "-" : imdb_tt;
+                            imdb::append_saved(imdb_saved, ItemModel::key_of(item), imdb_tt);
+                        } catch (const std::exception& e) {
+                            std::string w = e.what();
+                            post([this, w] { tmdb_problem(w); });
+                        }
+                    }
+                }
+                if (imdb_path.size() && !imdb_tt.empty()) {  // what the page settled is kept: the lists (sorting, posters) use it from now on
+                    const std::string k = ItemModel::key_of(item);
+                    auto sv = imdb::load_saved(imdb_saved);
+                    auto f = sv.find(k);
+                    if (f == sv.end() || f->second != imdb_tt) {
+                        imdb::append_saved(imdb_saved, k, imdb_tt);
+                        std::lock_guard<std::mutex> lk(imdb_mx_);
+                        if (imdb_saved_loaded_) imdb_saved_[k] = imdb_tt;
+                    }
+                }
                 if (tm) {
                     try {
-                        std::string y = cp_prefix(py_str(or_(base.get("year"), or_(got.get("year"), Json("")))), 4);
-                        std::optional<long long> year;
-                        if (y.size() == 4 && std::all_of(y.begin(), y.end(), [](char ch) { return ch >= '0' && ch <= '9'; }))
-                            year = std::stoll(y);
                         Json tmj = tm->for_title(movie ? "movie" : "tv", py_str(item.get("name")), year, item.get("tmdb"));
                         const Json merged_in = merged(base, got);
                         got = merged(got, tmdb::merge_detail(merged_in, tmj, mode));
@@ -1039,8 +1107,198 @@ public:
                         post([this, w] { tmdb_problem(w); });
                     }
                 }
+                if (imdb_path.size() && !imdb_tt.empty()) {  // IMDb's own rating, when its file is here
+                    auto r = imdb::Ratings(imdb_path).rating(imdb_tt);
+                    if (r && *r > 0) imdb_rating = fmt_printf("%.1f", *r);
+                }
+                if (imdb_path.size()) {
+                    got.set("rating", Json(imdb_rating));  // IMDb's, or nothing
+                    // the page knows more than the poster (the year, above all): the poster shows what the page found
+                    const std::string pk = ItemModel::key_of(item);
+                    post([this, pk, imdb_rating] {
+                        if (pref("imdb") != "on") return;
+                        items.imdb_rating[pk] = imdb_rating;
+                        if (!imdb_flush_.isActive()) imdb_flush_.start();
+                        // sorted by IMDb's rating: a title whose rating the page changed goes to where it now belongs
+                        if (vod_sort_ == "rating" && vod_cat_ != REC_ID) {
+                            const Json* cur = items.row(detail_index_);
+                            if (cur && ItemModel::key_of(*cur) == pk && py_str(cur->get("imdbr")) != imdb_rating) {
+                                const int slot = detail_index_;  // you stay where you are in the list; the title moves, the next one takes its place
+                                if (items.rerate_row(pk, imdb_rating) >= 0) {
+                                    emit listMoved(slot);
+                                    QTimer::singleShot(0, this, [this, slot] { loadDetail(slot); });
+                                }
+                            }
+                        }
+                    });
+                }
                 p.obj = got;
                 p.name = key;
+            });
+        });
+    }
+    // IMDb ratings on the poster grid: a poster that comes into view asks for its rating (looked up in the background, newest first,
+    // and kept for the run); until it is found, and when it cannot be, the poster shows no rating at all.
+    Q_PROPERTY(int imdbRev READ imdbRev NOTIFY imdbChanged)
+    int imdbRev() const { return imdb_rev_; }
+    Q_INVOKABLE bool imdbWant(int index) {
+        if (pref("imdb") != "on" || imdb_busy_) return false;  // (while the lists are coming, the posters wait)
+        const Json* r = items.row(index);
+        if (!r) return false;
+        const std::string k = ItemModel::key_of(*r);
+        if (items.imdb_rating.count(k) || imdb_asked_.count(k)) return false;
+        if (!imdb::Ratings(imdb_file()).have()) return false;  // the file is still coming
+        auto tm = tmdb_client("info");  // may be none: the title list does most of the work, TMDB only places what it could not
+        imdb_asked_.insert(k);
+        ImdbJob j;
+        j.key = k;
+        j.kind = py_str(r->get("kind")) == "movie" ? "movie" : "tv";
+        j.name = py_str(r->get("name"));
+        j.year = py_str(r->get("year"));
+        j.provider = py_float(or_(r->get("rating"), Json(0))).value_or(0.0);
+        {
+            std::lock_guard<std::mutex> lk(imdb_mx_);
+            imdb_jobs_.push_back(j);
+            while (imdb_jobs_.size() > 400) {  // local matches are quick; posters that scrolled away long ago ask again if they come back
+                imdb_asked_.erase(imdb_jobs_.front().key);
+                imdb_jobs_.pop_front();
+            }
+        }
+        imdb_pump(tm);
+        return true;
+    }
+    struct ImdbJob {
+        std::string key, kind, name, year;
+        double provider = 0;
+    };
+    std::deque<ImdbJob> imdb_jobs_;  // to be matched in the title list (quick)
+    std::deque<ImdbJob> imdb_slow_;  // the list could not place these: TMDB is asked (slow), after the quick ones
+    std::unordered_map<std::string, std::string> imdb_saved_;  // key -> "tt..." or "-": what TMDB answered before (loaded from disk)
+    bool imdb_saved_loaded_ = false;
+    std::mutex imdb_mx_;
+    std::set<std::string> imdb_asked_;
+    bool imdb_running_ = false;
+    int imdb_rev_ = 0;
+    QTimer imdb_flush_;
+    void imdb_pump(const std::shared_ptr<tmdb::Tmdb>& tm) {
+        if (imdb_running_) return;
+        imdb_running_ = true;
+        const std::string path = imdb_file(), tpath = imdb_titles_file(), spath = imdb_saved_file();
+        workers_.run([this, tm, path, tpath, spath] {
+            imdb::Ratings ratings(path);
+            imdb::Titles titles(tpath);
+            const bool have_titles = titles.have();
+            // debug mode: one line for each poster with how it was settled (or why it stays blank)
+            auto dbg = [this](const ImdbJob& j, const std::string& what) {
+                if (!diagnostics()) return;
+                std::string line = "IMDb: " + j.kind + " '" + j.name + "' (provider year '" + j.year + "', rating " + fmt_printf("%.1f", j.provider) + "): " + what;
+                post([this, line] { log_line(line); });
+            };
+            for (;;) {
+                ImdbJob j;
+                bool slow = false;
+                {
+                    std::lock_guard<std::mutex> lk(imdb_mx_);
+                    if (!imdb_jobs_.empty()) {
+                        j = imdb_jobs_.back();  // the poster that came into view last
+                        imdb_jobs_.pop_back();
+                    } else if (tm && !imdb_slow_.empty()) {
+                        j = imdb_slow_.back();
+                        imdb_slow_.pop_back();
+                        slow = true;
+                    } else {
+                        break;
+                    }
+                    if (!imdb_saved_loaded_) {
+                        imdb_saved_ = imdb::load_saved(spath);
+                        imdb_saved_loaded_ = true;
+                    }
+                }
+                std::string found, tt;
+                bool failed = false, later = false;
+                std::string why;
+                try {
+                    std::optional<long long> year;
+                    std::string y = cp_prefix(j.year, 4);
+                    if (y.size() == 4 && std::all_of(y.begin(), y.end(), [](char ch) { return ch >= '0' && ch <= '9'; })) year = std::stoll(y);
+                    if (!slow) {
+                        auto [title, ty] = tmdb::search_title(Json(j.name));
+                        std::string why = have_titles ? "" : "the title list is not on this device";
+                        {  // what a film page settled (or TMDB said) comes first
+                            std::lock_guard<std::mutex> lk(imdb_mx_);
+                            auto f = imdb_saved_.find(j.key);
+                            if (f != imdb_saved_.end() && f->second != "-") {
+                                tt = f->second;
+                                dbg(j, "saved answer: " + tt);
+                            }
+                        }
+                        if (have_titles && tt.empty()) tt = titles.match(j.kind == "tv", title, year ? year : ty, j.provider, &ratings, &why);
+                        if (diagnostics())
+                            dbg(j, "searched '" + title + "' " + (year ? std::to_string(*year) : ty ? std::to_string(*ty) + " (from the name)" : std::string("no year")) +
+                                       ": " + why);
+                        if (tt.empty()) {
+                            std::lock_guard<std::mutex> lk(imdb_mx_);
+                            auto f = imdb_saved_.find(j.key);
+                            if (f != imdb_saved_.end()) {
+                                if (f->second != "-") tt = f->second;  // asked of TMDB before
+                                dbg(j, f->second == "-" ? "TMDB was asked before and could not tell either: blank" : "TMDB said before: " + f->second);
+                            } else if (tm) {
+                                imdb_slow_.push_back(j);
+                                later = true;
+                                dbg(j, "not in the list: waiting to ask TMDB");
+                                while (imdb_slow_.size() > 80) {
+                                    std::string k = imdb_slow_.front().key;
+                                    imdb_slow_.pop_front();
+                                    post([this, k] { imdb_asked_.erase(k); });
+                                }
+                            }
+                        }
+                    } else {
+                        tt = tm->imdb_id(j.kind, Json(j.name), year, j.provider);
+                        dbg(j, tt.empty() ? "asked TMDB: no sure match" : "asked TMDB: " + tt);
+                        std::lock_guard<std::mutex> lk(imdb_mx_);
+                        imdb_saved_[j.key] = tt.empty() ? "-" : tt;
+                        imdb::append_saved(spath, j.key, tt);
+                    }
+                    if (!tt.empty()) {
+                        if (auto r = ratings.rating(tt); r && *r > 0) found = fmt_printf("%.1f", *r);
+                        dbg(j, found.empty() ? tt + " has no rating in the ratings file: blank" : tt + " shows " + found);
+                    }
+                } catch (const std::exception& e) {
+                    failed = true;
+                    why = e.what();
+                    dbg(j, std::string("TMDB did not answer: ") + e.what());
+                }
+                if (later) continue;  // not known yet: the poster stays as it is until TMDB has been asked
+                post([this, j, found, failed, why] {
+                    if (failed) {  // TMDB is not answering: ask again later, not now
+                        imdb_asked_.erase(j.key);
+                        tmdb_problem(why);
+                    } else {
+                        items.imdb_rating[j.key] = found;
+                        if (!imdb_flush_.isActive()) imdb_flush_.start();
+                    }
+                });
+                if (failed) {
+                    std::lock_guard<std::mutex> lk(imdb_mx_);
+                    for (auto* q : {&imdb_jobs_, &imdb_slow_}) {
+                        for (auto& e : *q) {
+                            std::string k = e.key;
+                            post([this, k] { imdb_asked_.erase(k); });
+                        }
+                        q->clear();
+                    }
+                    break;
+                }
+            }
+            post([this, tm] {
+                imdb_running_ = false;
+                bool more;
+                {
+                    std::lock_guard<std::mutex> lk(imdb_mx_);
+                    more = !imdb_jobs_.empty() || (tm && !imdb_slow_.empty());
+                }
+                if (more) imdb_pump(tm);  // something came in while it was finishing
             });
         });
     }
@@ -1288,6 +1546,11 @@ public:
     Q_INVOKABLE int episodeLastIndex() { return eps_found_; }
     Q_INVOKABLE int episodeStart() { return eps_start_; }
     Q_INVOKABLE QString seriesRating() {
+        if (pref("imdb") == "on") {  // only IMDb's (what the grid found for this show), or nothing
+            if (!series_item_.is_object()) return QString();
+            auto it = items.imdb_rating.find(ItemModel::key_of(series_item_));
+            return it == items.imdb_rating.end() ? QString() : qs(it->second);
+        }
         return qs(series_item_.is_object() && series_item_.get("rating").truthy() ? py_str(series_item_.get("rating")) : "");
     }
     Q_INVOKABLE QString seriesIcon() {
@@ -1528,6 +1791,14 @@ public:
     double behind() const { return behind_raw() + back_pending_; }
     double rewindPending() const { return back_pending_; }
     bool recording() const { return !rec_.empty(); }
+    // Is this row's catch-up programme (start..stop) the one already playing? Then the screen only goes full, with no restart.
+    Q_INVOKABLE bool catchupPlaying(int index, double start, double stop) {
+        const Json* ch = model.rows().row(index);
+        if (!ch || !playing_ || !catchup_ || !vod_ || !cur_) return false;
+        if (!(py_eq(cur_->get("id"), ch->get("id")) || py_str(cur_->get("id")) == py_str(ch->get("id")))) return false;
+        double wall = catchup_->t0 + std::max(pos_, last_pos_);  // where the picture is, as a clock time
+        return start - 5 <= wall && wall < stop + 5;
+    }
     Q_INVOKABLE void playCatchup(int index, double start, double stop, const QString& title) {
         guarded("playCatchup", [&] {
             const auto cat = catalog();
@@ -1963,6 +2234,7 @@ public:
 #include "backend/accessors.inc"  // Small accessors: the player, close, forgetting cached settings
 
 signals:
+    void imdbChanged();
     void favChanged();
     void vodSortChanged();
     void episodesReady(const QString& title, const QVariantList& list);
@@ -1974,6 +2246,7 @@ signals:
     void nowPlaying(int index);
     void notice(const QString& text);
     void toast(const QString& text);
+    void listMoved(int index);  // the list is sorted by rating and one title moved (the page corrected its rating): follow it
     void sectionChanged();
     void detailChanged();
     void playerChanged();

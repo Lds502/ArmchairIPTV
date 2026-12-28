@@ -8,12 +8,14 @@
 #include "catalog.h"
 #include "epg_guide.h"
 #include "make_client.h"
+#include "demo_client.h"
 #include "playlist_cache.h"
 
 namespace arm {
 
 struct OpenOptions {
     bool demo = false;
+    std::string demo_art;  // the demo's pictures (a folder), when there is one
     std::string server, user, password, playlist, user_agent;
     std::string cache_root;  // where the playlists' lists are kept; empty = no disk copy
     std::string guide_dir;   // where epg_<id>.xml go
@@ -26,7 +28,7 @@ struct OpenOptions {
 struct Source {
     std::string name, pid;
     std::unique_ptr<Made> made;  // connection + client
-    std::unique_ptr<DemoClient> demo;
+    std::unique_ptr<Client> demo;
     std::unique_ptr<CachedClient> saved;
     std::unique_ptr<FavoriteStore> favs, movie_favs, series_favs;
     std::unique_ptr<HistoryStore> hist;
@@ -49,7 +51,7 @@ inline std::unique_ptr<Source> open_source(Settings& settings, const OpenOptions
     auto src = std::make_unique<Source>();
     Json pl = Json::object();
     if (o.demo) {
-        src->demo = std::make_unique<DemoClient>();
+        src->demo = std::make_unique<ShowcaseClient>(o.demo_art);
         src->pid = "demo";
         src->name = "Demo";
     } else {

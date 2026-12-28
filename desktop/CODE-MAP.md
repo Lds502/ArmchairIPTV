@@ -8,6 +8,7 @@
 | `qt/` | The glue to Qt and mpv: the `Backend` object the screens talk to, the player, the video item, models. | Yes |
 | `qml/` | The screens. | Yes |
 | `app/` | `main.cpp` (start-up) and the Windows resource file. | Yes |
+| `demo/`, `tools/make_demo.py` | The demo provider's pictures, and the script that draws them and writes `core/demo_data.h` (channels, guide pools, films, shows). `core/demo_client.h` serves them to the app (`--demo`). | No |
 
 ## `qt/backend.h` and `qt/backend/`
 
@@ -24,7 +25,7 @@ The rest is in files under `qt/backend/`. Each is **included inside the class bo
 | `live_extras.inc` | Catch-up, rewinding, recording |
 | `search_and_favourites.inc` | Search and favourites internals |
 | `films_and_shows.inc` | Films and shows internals |
-| `library.inc` | Where you left off, recommendations, TMDB, the settings files |
+| `library.inc` | Where you left off, recommendations, TMDB, IMDb ratings (`core/imdb.h`), the settings files |
 | `desktop.inc` | Refresh-rate matching, keep-awake, autostart, the window icon, trailers |
 | `diagnostics.inc` | Debug mode only: the window-thread watcher and the graphics-card note |
 | `settings.inc` | Settings internals |

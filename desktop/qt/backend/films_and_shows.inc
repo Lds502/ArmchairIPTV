@@ -129,21 +129,50 @@ static int lead(const std::vector<Json>& cats) {
     }
     return static_cast<int>(cats.size()) > n ? n : 0;
 }
-static ItemList item_list(std::vector<Json> rows, const std::vector<Json>& favids, const std::string& sort) {
+static ItemList item_list(std::vector<Json> rows, const std::vector<Json>& favids, const std::string& sort, bool imdb = false) {
     std::set<std::string> fav;
     for (const auto& id : favids) fav.insert(id.dump());
-    rows = sort_vod(std::move(rows), sort);
+    rows = sort_vod(std::move(rows), sort, imdb);
     for (auto& r : rows) r.set("fav", Json(fav.count(r.get("id").dump()) > 0));
     return ItemList(std::move(rows));
 }
-static std::vector<Json> sort_vod(std::vector<Json> rows, const std::string& mode) {
+// With IMDb ratings on: each row gets "imdbr", IMDb's rating for it ("" when it has none), found from the title list on this device
+// and from what TMDB said before (no web requests; a title the list cannot place counts as unrated). Sorting by rating and the
+// recommendations' "only rated" setting then use this instead of the provider's rating.
+static void imdb_prerate(std::vector<Json>& rows, const std::string& rpath, const std::string& tpath, const std::string& spath) {
+    imdb::Ratings ratings(rpath);
+    imdb::Titles titles(tpath);
+    const bool have_titles = titles.have();
+    const auto saved = imdb::load_saved(spath);
+    for (auto& r : rows) {
+        if (r.has("imdbr")) continue;
+        std::string out;
+        try {
+            std::string tt;
+            auto [title, ty] = tmdb::search_title(Json(py_str(or_(r.get("name"), Json("")))));
+            std::optional<long long> year;
+            std::string y = cp_prefix(py_str(or_(r.get("year"), Json(""))), 4);
+            if (y.size() == 4 && std::all_of(y.begin(), y.end(), [](char ch) { return ch >= '0' && ch <= '9'; })) year = std::stoll(y);
+            auto f = saved.find(ItemModel::key_of(r));  // what a film page settled, or TMDB said, comes first
+            if (f != saved.end() && f->second != "-") tt = f->second;
+            if (have_titles && tt.empty())
+                tt = titles.match(py_str(r.get("kind")) != "movie", title, year ? year : ty, py_float(or_(r.get("rating"), Json(0))).value_or(0.0), &ratings);
+            if (!tt.empty())
+                if (auto v = ratings.rating(tt); v && *v > 0) out = fmt_printf("%.1f", *v);
+        } catch (const std::exception&) {
+        }
+        r.set("imdbr", Json(out));
+    }
+}
+static std::vector<Json> sort_vod(std::vector<Json> rows, const std::string& mode, bool imdb = false) {
     auto num = [](const Json& v) {
         auto f = py_float(Json(py_str(v)));
         return f ? *f : -1.0;
     };
-    if (mode == "rating")
-        std::stable_sort(rows.begin(), rows.end(),
-                         [&](const Json& a, const Json& b) { return -num(a.get("rating")) < -num(b.get("rating")); });
+    if (mode == "rating") {
+        const char* field = imdb ? "imdbr" : "rating";  // (IMDb's, when that is on; a title without one comes last)
+        std::stable_sort(rows.begin(), rows.end(), [&](const Json& a, const Json& b) { return -num(a.get(field)) < -num(b.get(field)); });
+    }
     else if (mode == "year")
         std::stable_sort(rows.begin(), rows.end(),
                          [&](const Json& a, const Json& b) { return -num(a.get("year")) < -num(b.get("year")); });

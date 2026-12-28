@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds ArmchairIPTV-cpp-x86_64.AppImage from a finished build of the C++ app. Needs internet (it fetches linuxdeploy and appimagetool).
+# Builds ArmchairIPTV-x86_64.AppImage from a finished build of the C++ app. Needs internet (it fetches linuxdeploy and appimagetool).
 #
 #   bash tools/make_appimage.sh [build folder] [folder for the AppImage]
 #
@@ -168,7 +168,7 @@ fi
 echo "== AppImage"
 chmod -R a+rX "$app"   # other users must be able to read every file (appimagetool refuses otherwise)
 mkdir -p "$out"
-dest="$out/ArmchairIPTV-cpp-x86_64.AppImage"
+dest="$out/ArmchairIPTV-x86_64.AppImage"
 # Written under another name and then moved into place, so an old copy that is still running does not block it ("Text file busy")
 rm -f "$dest.new"
 ARCH=x86_64 "$tools/appimagetool-x86_64.AppImage" "$app" "$dest.new"

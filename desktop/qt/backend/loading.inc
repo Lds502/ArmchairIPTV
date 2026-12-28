@@ -2,6 +2,19 @@
 // Part of class Backend (qt/backend.h): this file is included inside the class body, so it holds members, not a class of its own.
 
 // ---- loading ----
+// The pictures of the demo (demo/art): named by ARMCHAIR_DEMO_ART, else beside the program, else where the build was made from.
+static std::string demo_art_dir() {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    if (const char* e = std::getenv("ARMCHAIR_DEMO_ART"); e && *e) return e;
+    const fs::path exe = fs::path(QCoreApplication::applicationDirPath().toStdString());
+    for (const fs::path& p : {exe / "demo" / "art", exe / ".." / "demo" / "art", exe / ".." / ".." / "demo" / "art"})
+        if (fs::exists(p / "film_1.jpg", ec)) return fs::weakly_canonical(p, ec).string();
+#ifdef ARM_DEMO_ART_DIR
+    if (fs::exists(fs::path(ARM_DEMO_ART_DIR) / "film_1.jpg", ec)) return ARM_DEMO_ART_DIR;
+#endif
+    return "";
+}
 void begin_load(const std::string& playlist = "") {
     seq_++;
     const int open = ++open_seq_;
@@ -14,6 +27,7 @@ void begin_load(const std::string& playlist = "") {
     Args a = args_;
     QtSettings* st = &store_;
     std::string cache_dir = app_dir();
+    const std::string demo_art = a.demo ? demo_art_dir() : std::string();
     bool light = lightMode();
     auto http = http_factory_;
     std::string ua = user_agent();
@@ -21,10 +35,11 @@ void begin_load(const std::string& playlist = "") {
     imp_text_.clear();
     imp_frac_ = 0;
     imp_skip_ = false;
-    work("cats", 0, [this, open, a, playlist, st, cache_dir, light, http, ua](Payload& p) {
+    work("cats", 0, [this, open, a, playlist, st, cache_dir, demo_art, light, http, ua](Payload& p) {
         auto t0 = std::chrono::steady_clock::now();
         OpenOptions o;
         o.demo = a.demo && playlist.empty();
+        if (o.demo) o.demo_art = demo_art;
         o.server = playlist.empty() ? a.server : "";
         o.user = a.user;
         o.password = a.password;

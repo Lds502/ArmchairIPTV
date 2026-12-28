@@ -26,6 +26,8 @@ struct NetCall {
     QByteArray body;
     long long limit = 0;
     AuthSpec auth;
+    std::function<bool(const char*, size_t)> sink;  // a streamed download: the body goes here, not into `body`
+    bool sink_failed = false;
     bool capped = false, cancelled = false;  // capped: the caller asked for a limit and takes what came
     HttpResponse response;
     std::exception_ptr error;
@@ -215,6 +217,7 @@ public:
         call.capped = rq.max_bytes > 0;
         call.limit = call.capped ? rq.max_bytes : HttpRequest::MAX_BODY;
         call.auth = rq.auth;
+        call.sink = rq.on_chunk;
         if (session_->cancelled || !NetThread::get().run([&] { start(*session_, call, rq, req, form, proxy); }))
             throw NetError("Cancelled", "the connection is closed");
         call.wait();
@@ -253,6 +256,14 @@ private:
             QObject::connect(reply, &QNetworkReply::downloadProgress, reply,
                              [&rq](qint64 got, qint64 total) { rq.on_data(got, total > 0 ? total : 0); });
         QObject::connect(reply, &QNetworkReply::readyRead, reply, [reply, &call] {
+            if (call.sink) {
+                const QByteArray b = reply->readAll();
+                if (!b.isEmpty() && !call.sink(b.constData(), static_cast<size_t>(b.size()))) {
+                    call.sink_failed = true;
+                    reply->abort();
+                }
+                return;
+            }
             call.body += reply->readAll();
             if (call.body.size() > call.limit) reply->abort();
         });
@@ -275,6 +286,19 @@ private:
         if (!st.isValid()) throw_failure(reply);  // no HTTP reply at all
         HttpResponse r;
         r.status = st.toInt();
+        if (call.sink) {  // streamed: whatever is left goes to the sink, and a cut-off download is a failure
+            if (reply.isOpen() && !call.sink_failed) {
+                const QByteArray b = reply.readAll();
+                if (!b.isEmpty() && !call.sink(b.constData(), static_cast<size_t>(b.size()))) call.sink_failed = true;
+            }
+            if (call.sink_failed) throw NetError("RequestException", "the download could not be read");
+            if (reply.error() != QNetworkReply::NoError && r.status >= 200 && r.status < 300) {
+                if (reply.error() == QNetworkReply::OperationCanceledError || reply.error() == QNetworkReply::TimeoutError) throw_failure(reply);
+                throw NetError("RequestException", reply.errorString().toStdString());
+            }
+            r.content_type = reply.header(QNetworkRequest::ContentTypeHeader).toString().toStdString();
+            return r;
+        }
         if (reply.isOpen()) call.body += reply.readAll();
         const bool over = call.body.size() > call.limit;
         if (over && !call.capped) throw NetError("ContentTooLarge", "the reply is too large");

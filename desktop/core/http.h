@@ -117,6 +117,9 @@ struct HttpRequest {
     // Stop reading once more than this many bytes have arrived (0: no limit); the reply holds what came, which is then over the
     // limit. With 0 the transport throws NetError past MAX_BODY.
     long long max_bytes = 0;
+    // For a download too big to hold: when set, the body is handed to this as it arrives (it returns false to stop, which fails the
+    // call) and the reply's body stays empty. Called from the transport's thread.
+    std::function<bool(const char* data, size_t size)> on_chunk;
     static constexpr long long MAX_BODY = 512LL << 20;
 };
 

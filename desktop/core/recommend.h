@@ -302,7 +302,7 @@ inline std::pair<double, std::string> score_item(const Json& meta, const Profile
 inline std::pair<std::vector<Json>, std::vector<Json>> rank(const std::vector<Json>& pool, const Profile& prof,
                                                             const std::set<std::pair<std::string, std::string>>& seen,
                                                             const std::function<Json(const Json&)>& meta_of, int limit = 80,
-                                                            double min_rating = 0.0) {
+                                                            double min_rating = 0.0, const std::string& rating_field = "rating") {
     struct Sc {
         double s;
         size_t i;
@@ -329,7 +329,7 @@ inline std::pair<std::vector<Json>, std::vector<Json>> rank(const std::vector<Js
     std::stable_sort(scored.begin(), scored.end(), cmp);
     if (min_rating > 0) {  // only what the provider rates at or above this (one it does not rate stays)
         auto fine = [&](const Json& r) {
-            double v = py_float(or_(r.get("rating"), Json(0))).value_or(0.0);
+            double v = py_float(or_(r.get(rating_field), Json(0))).value_or(0.0);
             return v <= 0 || v >= min_rating;
         };
         std::vector<Sc> good;

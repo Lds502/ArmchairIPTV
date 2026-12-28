@@ -402,7 +402,9 @@ template <class F> void work(const std::string& kind, int seq, F fn) {
     emit loadingChanged();
     const int gen = src_gen_, open = open_seq_;
     const std::string sort = vod_cat_ == CONT_ID ? "" : vod_sort_;
-    (kind == "detail" ? detail_workers_ : kind == "cats" ? open_workers_ : workers_).run([this, kind, seq, gen, open, sort, fn]() mutable {
+    const bool imdb_sort = sort == "rating" && pref("imdb") == "on" && imdb::Ratings(imdb_file()).have();  // sort by IMDb's rating, not the provider's
+    const std::string ir = imdb_file(), it = imdb_titles_file(), is = imdb_saved_file();
+    (kind == "detail" ? detail_workers_ : kind == "cats" ? open_workers_ : workers_).run([this, kind, seq, gen, open, sort, imdb_sort, ir, it, is, fn]() mutable {
         Payload p;
         std::string k = kind;
         try {
@@ -411,7 +413,10 @@ template <class F> void work(const std::string& kind, int seq, F fn) {
                 k = "stale";
             else {
                 fn(p);
-                if (kind == "items") p.list = item_list(std::move(p.rows), p.favids, sort);
+                if (kind == "items") {
+                    if (imdb_sort) imdb_prerate(p.rows, ir, it, is);
+                    p.list = item_list(std::move(p.rows), p.favids, sort, imdb_sort);
+                }
             }
         } catch (const NoPlaylists& e) {
             k = "setup";

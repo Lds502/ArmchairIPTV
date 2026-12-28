@@ -97,6 +97,13 @@ public:
     explicit ItemModel(QObject* parent = nullptr, ArtCache* art = nullptr) : QAbstractListModel(parent), art_(art) {}
     void set_art(ArtCache* a) { art_ = a; }
     std::function<std::string(const std::string&)> namer;  // shows a title differently (prefixes off)
+    // IMDb mode: the rating shown is IMDb's (found for the title, by key_of), or none; never the provider's.
+    bool imdb_on = false;
+    std::unordered_map<std::string, std::string> imdb_rating;
+    static std::string key_of(const Json& r) { return py_str(r.get("kind")) + ":" + py_str(r.get("id")); }
+    void ratingsChanged() {
+        if (!rows_.empty()) emit dataChanged(index(0), index(static_cast<int>(rows_.size()) - 1), {RatingRole, SubRole});
+    }
     std::function<std::string(const std::string&)> file_url = [](const std::string& p) { return plat::file_url(p); };
 
     QHash<int, QByteArray> roleNames() const override {
@@ -135,9 +142,55 @@ public:
         default: break;
         }
         if (role == NameRole && namer) return qs(namer(r.get("name").is_string() ? r.get("name").str() : ""));
+        if (imdb_on && role == RatingRole) {
+            auto f = imdb_rating.find(key_of(r));
+            return f == imdb_rating.end() ? QString() : qs(f->second);
+        }
+        if (imdb_on && role == SubRole) {  // the year and the rest, without the provider's "★ 7.4"
+            std::string sub = py_str(r.get("sub"));
+            size_t at = sub.find("\xE2\x98\x85 ");
+            if (at != std::string::npos) {
+                size_t end = sub.find("  ", at);
+                size_t from = at;
+                while (from >= 2 && sub.compare(from - 2, 2, "  ") == 0) from -= 2;  // and the gap before it
+                sub.erase(from, (end == std::string::npos ? sub.size() : end) - from);
+                if (from == 0 && sub.compare(0, 2, "  ") == 0) sub.erase(0, 2);
+            }
+            return qs(sub);
+        }
         Json v = r.get(key);
         if (!r.find(key)) return role == FavRole ? QVariant(false) : QVariant(QString());
         return to_variant(v);
+    }
+    // The list is sorted by IMDb's rating and one title's rating changed (its page knew better than the list): set it, and move that one
+    // row to where it now belongs. Returns the row's new place (or -1 when it is not in the list); the screen follows the row.
+    int rerate_row(const std::string& key, const std::string& rating) {
+        int from = -1;
+        for (int i = 0; i < static_cast<int>(rows_.size()); i++)
+            if (key_of(rows_[i]) == key) { from = i; break; }
+        if (from < 0) return -1;
+        auto num = [](const std::string& t) { return t.empty() ? -1.0 : std::atof(t.c_str()); };
+        rows_[from].set("imdbr", Json(rating));
+        const double v = num(rating);
+        int to = 0;  // behind every other title with a rating at least as high
+        for (int i = 0; i < static_cast<int>(rows_.size()); i++)
+            if (i != from && num(py_str(rows_[i].get("imdbr"))) >= v) to++;
+        if (to == from) {
+            emit dataChanged(index(from), index(from), {RatingRole, SubRole});
+            return from;
+        }
+        beginMoveRows(QModelIndex(), from, from, QModelIndex(), to > from ? to + 1 : to);
+        Json moved = rows_[from];
+        rows_.erase(rows_.begin() + from);
+        rows_.insert(rows_.begin() + to, std::move(moved));
+        for (auto& kv : by_icon_)
+            for (int& at : kv.second) {
+                if (at == from) at = to;
+                else if (from < to && at > from && at <= to) at--;
+                else if (from > to && at >= to && at < from) at++;
+            }
+        endMoveRows();
+        return to;
     }
     void refreshNames() {
         if (!rows_.empty()) emit dataChanged(index(0), index(static_cast<int>(rows_.size()) - 1), {NameRole});

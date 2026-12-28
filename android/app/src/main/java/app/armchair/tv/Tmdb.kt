@@ -161,14 +161,21 @@ object Tmdb {
                 val d = get("/search/$kind", "query" to title, "include_adult" to "false", yk to (y?.toString() ?: ""))
                 val arr = d?.optJSONArray("results") ?: continue
                 val rs = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
-                if (rs.isNotEmpty()) return best(rs, year).optInt("id").takeIf { it > 0 }
+                if (rs.isNotEmpty()) {
+                    val b = best(rs, year)
+                    if (year != null) {      // a year is known: another year's namesake is not this title (better no picture than somebody else's)
+                        val by = (b.optString("release_date").ifEmpty { b.optString("first_air_date") }).take(4).toIntOrNull()
+                        if (by == null || Math.abs(by - year) > 1) continue
+                    }
+                    return b.optInt("id").takeIf { it > 0 }
+                }
             }
             return null
         }
 
         /** The details of one title, only the fields TMDB has: plot, cast, director, genre, rating, year, duration, backdrop. */
         fun details(kind: String, id: Int): Map<String, String> {
-            val d = get("/$kind/$id", "append_to_response" to "credits") ?: return emptyMap()
+            val d = get("/$kind/$id", "append_to_response" to "credits,external_ids") ?: return emptyMap()
             val credits = d.optJSONObject("credits")
             fun names(a: org.json.JSONArray?, limit: Int, ok: (JSONObject) -> Boolean = { true }): String {
                 val out = ArrayList<String>()
@@ -186,7 +193,49 @@ object Tmdb {
                 "year" to date.take(4), "duration" to minutes(mins),
                 "backdrop" to d.optString("backdrop_path").takeIf { it.isNotEmpty() && it != "null" }?.let { "${IMG}w1280$it" }.orEmpty(),
             )
-            return out.filterValues { it.isNotEmpty() }
+            // the title's IMDb number: movies carry it at the top, shows under external_ids
+            val tt = d.optString("imdb_id").ifEmpty { d.optJSONObject("external_ids")?.optString("imdb_id").orEmpty() }
+            return (out + ("imdb" to if (tt.startsWith("tt")) tt else "")).filterValues { it.isNotEmpty() }
+        }
+
+        // ---- the IMDb number of a title, for the poster grids: "tt0111161", or "" when it cannot be told safely.
+        // A name is only taken when TMDB has a title spelled the same (its own or its original one); with a year known it has to be that
+        // year or one either side; and when the choice is left to chance (no year, two equally popular titles of that name) the answer is
+        // "" - a blank is better than somebody else's rating.
+        private fun loose(s: String): String = buildString { for (c in s) if (c in 'A'..'Z') append(c + 32) else if (c in 'a'..'z' || c in '0'..'9' || c.code >= 0x80) append(c) }
+
+        private fun findSure(kind: String, title: String, year: Int?, providerRating: Double): Int? {
+            val want = loose(title); if (want.isEmpty()) return null
+            val yk = if (kind == "tv") "first_air_date_year" else "year"
+            val arr = get("/search/$kind", "query" to title, "include_adult" to "false", yk to (year?.toString() ?: ""))?.optJSONArray("results") ?: return null
+            class C(val id: Int, val score: Int, val pop: Double)
+            val ok = ArrayList<C>()
+            for (i in 0 until arr.length()) {
+                val r = arr.optJSONObject(i) ?: continue
+                val a = loose(r.optString("title").ifEmpty { r.optString("name") }); val b = loose(r.optString("original_title").ifEmpty { r.optString("original_name") })
+                if (a != want && b != want) continue                    // not the same name
+                var score = 0
+                val y = (r.optString("release_date").ifEmpty { r.optString("first_air_date") }).take(4).toIntOrNull()
+                if (year != null) { if (y == null || Math.abs(y - year) > 1) continue; if (y == year) score += 2 }
+                val votes = r.optDouble("vote_average", 0.0)
+                if (providerRating > 0 && votes > 0 && Math.abs(votes - providerRating) <= 0.5) score += 1      // providers copy these
+                val id = r.optInt("id").takeIf { it > 0 } ?: continue
+                ok += C(id, score, r.optDouble("popularity", 0.0))
+            }
+            if (ok.isEmpty()) return null
+            ok.sortWith(compareByDescending<C> { it.score }.thenByDescending { it.pop })
+            if (ok.size > 1 && ok[0].score == ok[1].score && year == null && ok[0].pop < 2 * ok[1].pop) return null       // a coin flip
+            return ok[0].id
+        }
+
+        /** "tt0111161" for a "movie" or "tv" title the provider calls [name], or "". */
+        fun imdbId(kind: String, name: String, year: Int?, providerRating: Double = 0.0): String {
+            val (title, y) = searchTitle(name)
+            var id: Int? = null
+            for (v in Imdb.variants(title)) { id = findSure(kind, v, year ?: y, providerRating); if (id != null) break }      // "Name (Second name)": as given, without the brackets, then the second name
+            if (id == null) return ""
+            val d = (if (kind == "movie") get("/movie/$id") else get("/tv/$id/external_ids")) ?: return ""
+            return d.optString("imdb_id").takeIf { it.startsWith("tt") }.orEmpty()
         }
 
         /** One season's episodes by number. */

@@ -139,6 +139,13 @@ class VodView(private val c: VodCompact, private val order: IntArray? = null) : 
     override fun hashCode() = System.identityHashCode(this)
 
     private fun real(i: Int) = order?.get(i) ?: i
+    /** The same titles, best [key] first (a title with no value should give a negative number, so it comes last). */
+    fun sortedByKey(key: (VodItem) -> Double): VodView {
+        val n = size
+        val k = DoubleArray(n) { key(get(it)) }
+        val sorted = (0 until n).sortedByDescending { k[it] }
+        return VodView(c, IntArray(n) { real(sorted[it]) })
+    }
     /** The same titles in another order; [tidy] is how a name is shown (prefixes removed). */
     fun sorted(mode: String, tidy: (String) -> String): VodView {
         val n = size

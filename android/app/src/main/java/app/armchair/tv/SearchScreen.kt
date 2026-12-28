@@ -141,8 +141,8 @@ fun SearchScreen(m: AppModel) = WithFs {
             for (i in 0 until shown) when (k) {
                 "channels" -> { val c = channels[i]; val on = m.epg?.now(c, now)?.title
                     out += SRes(false, k, i, c.logo, (if (c.num > 0) "${c.num}   " else "") + c.name, if (on != null) "On now: $on" else "") }
-                "movies" -> { val v = movies[i]; out += SRes(false, k, i, v.icon, m.vodName(v.name), if (v.rating.isNotBlank()) "★ ${v.rating}" else "") }
-                "shows" -> { val v = shows[i]; out += SRes(false, k, i, v.icon, m.vodName(v.name), if (v.rating.isNotBlank()) "★ ${v.rating}" else "") }
+                "movies" -> { val v = movies[i]; out += SRes(false, k, i, v.icon, m.vodName(v.name), if (m.rated(v).isNotBlank()) "★ ${m.rated(v)}" else "") }
+                "shows" -> { val v = shows[i]; out += SRes(false, k, i, v.icon, m.vodName(v.name), if (m.rated(v).isNotBlank()) "★ ${m.rated(v)}" else "") }
                 else -> { val (c, p) = guide[i]
                     val day = if (p.start <= now && now < p.stop) "On now" else whenFmt.format(Date(p.start))
                     out += SRes(false, k, i, c.logo, p.title, "${c.name}   •   $day ${clock(p.start)} - ${clock(p.stop)}") }

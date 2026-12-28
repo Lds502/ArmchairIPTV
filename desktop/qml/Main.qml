@@ -860,6 +860,10 @@ Window {
             }
         }
         function onToast(text) { root.say(text) }
+        function onListMoved(index) {
+            vgrid.currentIndex = index
+            vgrid.positionViewAtIndex(index, GridView.Contain)
+        }
         function onTracksChanged() { if (root.menuOn) menuTimer.restart() }
         function onStatusChanged() {
             if (backend.problem !== "") root.booted = true
@@ -1124,6 +1128,10 @@ Window {
         if (b.gap) return false
         var airing = b.start <= nowSec && nowSec < b.stop
         if (!(b.stop <= nowSec || (restart && airing))) return false
+        if (!restart && backend.catchupPlaying(i, b.start, b.stop)) {      // already playing: only fill the window
+            if (backend.embedded) { full = true; showHud() }
+            return true
+        }
         backend.playCatchup(i, b.start, b.stop, b.title)
         if (backend.embedded) { full = true; showHud() }
         return true
@@ -2052,8 +2060,9 @@ Window {
                 id: catTitle
                 x: root.fs * 1.5
                 y: (root.infoFrac > 0 && !root.vodList) ? parent.height * root.infoFrac : root.fs * 1.2
-                width: root.vodList ? vodTop.width * root.listFrac - (root.listFrac >= 1 ? root.fs * 3 : 0)
-                                    : parent.width - root.fs * 3
+                width: (root.vodList ? vodTop.width * root.listFrac - (root.listFrac >= 1 ? root.fs * 3 : 0)
+                                     : parent.width - root.fs * 3)
+                       - (posCount.visible ? posCount.width + root.fs * 0.9 : 0)      // room kept for "14 of 212" so a long name never runs under it
                 text: (backend.categories[catList.currentIndex]
                       ? backend.categories[catList.currentIndex].name : "")
                 elide: Text.ElideRight
@@ -2064,7 +2073,7 @@ Window {
             Text {                              // where you are in the group: "14 of 212"
                 id: posCount
                 visible: !root.isTv && vgrid.count > 0
-                x: Math.min(catTitle.x + catTitle.contentWidth + root.fs * 0.9, catTitle.x + catTitle.width - width)
+                x: catTitle.x + catTitle.contentWidth + root.fs * 0.9
                 y: catTitle.y + catTitle.baselineOffset - baselineOffset
                 text: (vgrid.currentIndex + 1) + " of " + vgrid.count
                 font.pixelSize: catTitle.font.pixelSize * 0.85
@@ -2191,6 +2200,7 @@ Window {
                     readonly property string iconUrl: icon
                     readonly property bool isFav: fav
                     readonly property string itemName: name
+                    readonly property bool imdbAsked: backend.imdbRev >= 0 && backend.imdbWant(index)   // asks for IMDb's rating (when that is on)
                     Text {                      // saved as a favourite
                         id: favStar
                         z: 5

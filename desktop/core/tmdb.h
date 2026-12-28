@@ -2,6 +2,8 @@
 // each episode's title, description, picture, length and air date (tmdb.py). Needs the person's own TMDB API key (v3). Everything
 // is asked for once and kept on disk, so a title is looked up one time, not on every visit.
 #pragma once
+#include "title_variants.h"
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -23,6 +25,7 @@ constexpr double DAY = 86400, KEEP = 30 * DAY,
                  KEEP_MISSING = 2 * DAY;  // what was found stays this long; "not on TMDB" is asked again sooner
 inline const std::vector<std::string> DETAIL_FIELDS = {"plot",   "cast", "director", "genre",
                                                        "rating", "year", "duration", "backdrop"};
+// (the title's IMDb number, "tt0111161", is also in what details() returns as "imdb"; it is not a detail to merge)
 
 // Something the person can act on: a key TMDB refuses, or no way to reach it.
 struct TmdbError : std::runtime_error {
@@ -327,7 +330,14 @@ public:
             if (y && *y) p.push_back({ykey, std::to_string(*y)});
             Json data = get("/search/" + kind, p);
             Json results = or_(or_(data, Json::object()).get("results"), Json::array());
-            if (results.truthy()) return best(results, year).get("id");
+            if (results.truthy()) {
+                Json b = best(results, year);
+                if (year && *year) {  // a year is known: another year's namesake is not this title (better no picture than somebody else's)
+                    auto by = year_of(b);
+                    if (!by || *by < *year - 1 || *by > *year + 1) continue;
+                }
+                return b.get("id");
+            }
         }
         return Json();
     }
@@ -354,7 +364,7 @@ public:
 
     // The fields in DETAIL_FIELDS (only the ones TMDB has) for one title.
     Json details(const std::string& kind, const Json& tmdb_id) {
-        Json d = or_(get("/" + kind + "/" + py_str(tmdb_id), {{"append_to_response", "credits"}}), Json::object());
+        Json d = or_(get("/" + kind + "/" + py_str(tmdb_id), {{"append_to_response", "credits,external_ids"}}), Json::object());
         Json credits = or_(d.get("credits"), Json::object());
         std::string cast, director;
         {
@@ -403,6 +413,11 @@ public:
         put("director", Json(director));
         put("genre", Json(genre));
         put("rating", votes.truthy() ? Json(fmt_printf("%.1f", py_float(votes).value())) : Json(""));
+        {  // movies carry it at the top, shows under external_ids
+            Json ids = or_(d.get("external_ids"), Json::object());
+            std::string tt = py_str(or_(or_(d.get("imdb_id"), ids.get("imdb_id")), Json("")));
+            if (tt.size() > 2 && tt[0] == 't' && tt[1] == 't') put("imdb", Json(tt));
+        }
         put("year", Json(cp_prefix(date, 4)));
         put("duration", Json(minutes_text(minutes)));
         put("backdrop",
@@ -452,6 +467,74 @@ public:
         for (long long s : season_numbers)
             if (s >= 0) out.set(std::to_string(s), season(tid, s));
         return out;
+    }
+    // ---- the IMDb number of a title, for the poster grids: "tt0111161", or "" when it cannot be told safely.
+    // A name is only taken when TMDB has a title spelled the same (its own or its original one); with a year known it has to be
+    // that year or one either side; and when the choice is left to chance (no year, two equally popular titles of that name) the
+    // answer is "" - a blank is better than somebody else's rating.
+    static std::string loose(const std::string& s) {
+        std::string o;
+        for (unsigned char c : s) {
+            if (c >= 'A' && c <= 'Z') o.push_back(static_cast<char>(c + 32));
+            else if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c >= 0x80) o.push_back(static_cast<char>(c));
+        }
+        return o;
+    }
+    static std::optional<long long> year_of(const Json& r) {
+        std::string h = cp_prefix(py_str(or_(or_(r.get("release_date"), r.get("first_air_date")), Json(""))), 4);
+        if (h.size() != 4) return std::nullopt;
+        for (char c : h)
+            if (c < '0' || c > '9') return std::nullopt;
+        return py_int(Json(h));
+    }
+    // TMDB's number for the title the provider calls `title`, or none when it is not clear which one it is.
+    Json find_sure(const std::string& kind, const std::string& title, std::optional<long long> year, double provider_rating) {
+        if (title.empty()) return Json();
+        std::string want = loose(title);
+        if (want.empty()) return Json();
+        std::string ykey = kind == "tv" ? "first_air_date_year" : "year";
+        Params p = {{"query", title}, {"include_adult", "false"}};
+        if (year && *year) p.push_back({ykey, std::to_string(*year)});
+        Json data = get("/search/" + kind, p);
+        Json results = or_(or_(data, Json::object()).get("results"), Json::array());
+        struct C {
+            Json id;
+            double score, pop;
+        };
+        std::vector<C> ok;
+        for (const auto& r : results.items()) {
+            std::string a = loose(py_str(or_(r.get("title"), or_(r.get("name"), Json(""))))),
+                        b = loose(py_str(or_(r.get("original_title"), or_(r.get("original_name"), Json("")))));
+            if (a != want && b != want) continue;  // not the same name
+            double score = 0;
+            auto y = year_of(r);
+            if (year && *year) {
+                if (!y) continue;
+                long long d = *y > *year ? *y - *year : *year - *y;
+                if (d > 1) continue;  // the wrong year
+                score += d == 0 ? 2 : 0;
+            }
+            double votes = py_float(or_(r.get("vote_average"), Json(0))).value_or(0);
+            if (provider_rating > 0 && votes > 0 && std::fabs(votes - provider_rating) <= 0.5) score += 1;  // providers copy these
+            ok.push_back({r.get("id"), score, py_float(or_(r.get("popularity"), Json(0))).value_or(0)});
+        }
+        if (ok.empty()) return Json();
+        std::stable_sort(ok.begin(), ok.end(), [](const C& x, const C& y) { return x.score != y.score ? x.score > y.score : x.pop > y.pop; });
+        if (ok.size() > 1 && ok[0].score == ok[1].score && !(year && *year) && ok[0].pop < 2 * ok[1].pop) return Json();  // a coin flip
+        return to_id(ok[0].id);
+    }
+    // "tt0111161" for a "movie" or "tv" title the provider calls `name`, or "".
+    std::string imdb_id(const std::string& kind, const Json& name, std::optional<long long> year, double provider_rating = 0) {
+        auto [title, y] = search_title(name);
+        Json tid;
+        for (const auto& v : title_variants(title)) {  // "Name (Second name)": as given, without the brackets, then the second name
+            tid = find_sure(kind, v, (year && *year) ? year : y, provider_rating);
+            if (!tid.is_null()) break;
+        }
+        if (tid.is_null()) return "";
+        Json d = kind == "movie" ? get("/movie/" + py_str(tid)) : get("/tv/" + py_str(tid) + "/external_ids");
+        std::string tt = py_str(or_(or_(d, Json::object()).get("imdb_id"), Json("")));
+        return (tt.size() > 2 && tt[0] == 't' && tt[1] == 't') ? tt : "";
     }
     static Json to_id(const Json& v) {
         auto n = py_int(Json(py_strip(py_str(v))));

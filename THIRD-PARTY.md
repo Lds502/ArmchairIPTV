@@ -30,7 +30,7 @@ The full licence text of each project is available from the project itself, and 
 | [MSYS2](https://www.msys2.org) packages (Qt, mpv, FFmpeg and their libraries) | the Windows build and its DLLs | the licences of the packages above |
 
 Because the builds include GPL-licensed software (mpv and FFmpeg, as built), the builds as a whole are distributed under terms that allow you to receive the source.
-The source of this project is in the repository. The source of each library is available from its project, and the exact versions can be found from the build scripts in `desktop/tools/jammy/`.
+The source of this project is in the repository. The source of each library is available from its project, and the exact versions can be found from the build scripts in `desktop/tools/build_appimage.sh`.
 GPL-3.0 for this project is compatible with the GPL components above, because mpv and FFmpeg are both "version 2 or later" and so can be used under version 3.
 
 ### Other libraries packed in the AppImage
@@ -86,6 +86,8 @@ OpenSSL is not packed: the Qt TLS backends use the one on the computer.
 ## Data services
 
 - **TMDB.** Film and show details, pictures and ratings can come from [The Movie Database](https://www.themoviedb.org) when you add your own API key. *This product uses the TMDB API but is not endorsed or certified by TMDB.*
+- **IMDb ratings (optional, off by default).** If you turn on IMDb ratings, the app downloads IMDb's free `title.ratings.tsv.gz` and `title.basics.tsv.gz` files from `datasets.imdbws.com` straight to your device. IMDb provides it for personal and non-commercial use; see [IMDb's data-use terms](https://developer.imdb.com/non-commercial-datasets/). Only each film's or show's IMDb number, rating, vote count, year, and names are kept (as a small index on your device); everything else in the files is discarded as it downloads. Information courtesy of IMDb (https://www.imdb.com). Used with permission for personal, non-commercial use. IMDb is not affiliated with this project.
+- **Demo mode (`--demo`).** The demo is a made-up provider: its channels, programmes, films, shows and artwork are invented and drawn by this project's own script (`tools/make_demo.py`), using the Open Sans font listed above. Playing in the demo streams public test videos (for example from Mux, Bitmovin and Apple's developer examples) straight from their servers; nothing from them is included in this project.
 - **Your provider.** Channels, films, shows, guides and pictures come from the playlist or account you add. They are not part of this project, and this project does not provide any.
 
 ## Trademarks

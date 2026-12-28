@@ -487,12 +487,13 @@ private fun TouchHome(m: AppModel) {
         if (list.isEmpty() && chans.isEmpty()) { Text(empty ?: "", color = Th.muted, fontSize = fsp(0.9f), modifier = Modifier.padding(horizontal = fs)); return }
         LazyRow(contentPadding = PaddingValues(horizontal = fs), horizontalArrangement = Arrangement.spacedBy(fs * 0.8f)) {
             items(list) { v ->
+                LaunchedEffect(v.kind + v.id, m.imdbRev) { m.wantImdb(v) }      // IMDb's rating, when that is on
                 Column(Modifier.width(fs * 9.35f).clickable { open(v) }) {
                     Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(fs * Th.cr * 0.5f)).background(Th.field)) {
                         if (v.icon.isNotBlank()) AsyncImage(poster(v.icon), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                        val r = v.rating.toDoubleOrNull()
+                        val r = m.rated(v).toDoubleOrNull()
                         if (r != null && r > 0) Box(Modifier.align(Alignment.BottomStart).padding(fs * 0.3f).clip(RoundedCornerShape(fs * 0.3f)).background(Color(0xCC000000)).padding(horizontal = fs * 0.4f, vertical = fs * 0.1f)) {
-                            Text(sym("\u2605 ${v.rating}"), color = Th.star, fontSize = fsp(0.75f), fontWeight = FontWeight.Bold)
+                            Text(sym("\u2605 ${m.rated(v)}"), color = Th.star, fontSize = fsp(0.75f), fontWeight = FontWeight.Bold)
                         }
                     }
                     Text(m.vodName(v.name), color = Th.text, fontSize = fsp(0.85f), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = fs * 0.3f))
@@ -563,12 +564,13 @@ private fun TouchVod(m: AppModel, kind: String) {
         if (m.vodItems.isEmpty()) Text(if (m.vodBusy) "Loading…" else m.vodMsg, color = Th.muted, fontSize = fsp(1.1f), modifier = Modifier.padding(fs))
         LazyVerticalGrid(GridCells.Adaptive(fs * 8.25f), Modifier.fillMaxSize(), contentPadding = PaddingValues(fs), horizontalArrangement = Arrangement.spacedBy(fs * 0.8f), verticalArrangement = Arrangement.spacedBy(fs * 0.8f)) {
             gridItems(m.vodItems) { v ->
+                LaunchedEffect(v.kind + v.id, m.imdbRev) { m.wantImdb(v) }      // IMDb's rating, when that is on
                 Column(Modifier.combinedClickable(onClick = { if (kind == "movie") m.openMovie(v) else m.openEpisodes(v) }, onLongClick = { m.toggleVodFav(v) })) {
                     Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(fs * Th.cr * 0.5f)).background(Th.field)) {
                         if (v.icon.isNotBlank()) AsyncImage(poster(v.icon), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                        val r = v.rating.toDoubleOrNull()
+                        val r = m.rated(v).toDoubleOrNull()
                         if (r != null && r > 0) Box(Modifier.align(Alignment.BottomStart).padding(fs * 0.3f).clip(RoundedCornerShape(fs * 0.3f)).background(Color(0xCC000000)).padding(horizontal = fs * 0.4f, vertical = fs * 0.1f)) {
-                            Text(sym("\u2605 ${v.rating}"), color = Th.star, fontSize = fsp(0.75f), fontWeight = FontWeight.Bold)
+                            Text(sym("\u2605 ${m.rated(v)}"), color = Th.star, fontSize = fsp(0.75f), fontWeight = FontWeight.Bold)
                         }
                     }
                     Text(m.vodName(v.name), color = Th.text, fontSize = fsp(0.85f), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = fs * 0.3f))
@@ -597,7 +599,7 @@ private fun TouchFilm(m: AppModel) = WithFs {
                 if (img.isNotBlank()) AsyncImage(img, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             }
         }
-        val heading: @Composable () -> Unit = { TitleWithRating(m.vodName(item.name), d.rating.ifEmpty { item.rating }, 1.7f) }
+        val heading: @Composable () -> Unit = { TitleWithRating(m.vodName(item.name), d.rating.ifEmpty { m.rated(item) }, 1.7f) }
         val facts: @Composable () -> Unit = {
             Row(horizontalArrangement = Arrangement.spacedBy(fs * 0.6f)) {
                 TButton("▸ Play", true) { m.playMovie(item) }
@@ -652,7 +654,7 @@ private fun TouchEpisodes(m: AppModel) = WithFs {
     open?.let { e -> TouchEpisode(m, show, e) { open = null }; return@WithFs }
     Column(Modifier.fillMaxSize().background(Th.bg)) {
         BackRow("Back") { m.episodesFor = null }
-        TitleWithRating(m.vodName(show.name), show.rating, 1.7f, Modifier.padding(horizontal = fs))
+        TitleWithRating(m.vodName(show.name), m.rated(show), 1.7f, Modifier.padding(horizontal = fs))
         if (list.isEmpty()) Text(if (m.epsBusy) "Loading episodes…" else m.epsMsg.ifEmpty { "No episodes found" }, color = Th.muted, fontSize = fsp(1.1f), modifier = Modifier.padding(fs))
         LazyRow(Modifier.fillMaxWidth().padding(vertical = fs * 0.6f), contentPadding = PaddingValues(horizontal = fs), horizontalArrangement = Arrangement.spacedBy(fs * 0.5f)) {
             items(seasons) { n -> Chip(if (n == 0) "Specials" else "Season $n", season == n) { season = n } }

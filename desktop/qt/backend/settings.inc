@@ -74,6 +74,7 @@ bool row_shown(const std::string& sid) {
     if (sid == "pinned" || sid == "groupview") return ss(groupBy()) != "off";
     if (sid == "tmdbkey" || sid == "tmdbtest" || sid == "tmdbmode" || sid == "tmdbeps" || sid == "tmdbinfo" || sid == "tmdblang")
         return pref("tmdb") == "on";
+    if (sid == "imdbupdate") return pref("imdb") == "on";
     if (sid == "postersize") return pref("vodview") != "list";
     if (sid == "listrows" || sid == "listtext" || sid == "listwidth") return pref("vodview") == "list";
     return true;
@@ -103,6 +104,7 @@ std::string pref_text(const prefs::Setting& st, const std::string& value) {
     }
     if (st.id == "account") return account_.empty() ? "Not checked yet" : account_;
     if (st.id == "library") return library_.empty() ? "Not checked yet" : library_;
+    if (st.id == "imdbupdate") return imdb_status();
     if (st.id == "tmdbtest")
         return !tmdb_note_.empty() ? tmdb_note_ : (tmdb_key().empty() ? "Enter a key first" : "Not checked yet");
     if (st.id == "tmdbkey")
@@ -139,6 +141,7 @@ void migrate_layout() {
 // what the stored choices do: mpv's options, the logo folder, the guide's storage, the live stream's format
 void apply_prefs() {
     Json vals = all_prefs();
+    items.imdb_on = pref("imdb") == "on";
     player_->set_options(prefs::mpv_options(vals));
     auto au = prefs::audio_settings(vals);
     player_->set_audio(au.first, au.second);
@@ -200,6 +203,10 @@ void clear_pictures() {
 }
 // A choice was made on the Settings screen: store it and do what it means.
 void store_pref(const std::string& sid, const std::string& value) {
+    if (sid == "imdb" && value == "on" && (pref("tmdb") != "on" || tmdb_key().empty())) {
+        emit toast("Switch on TMDB and enter its key first (Extra details). IMDb ratings need it for titles the IMDb list cannot place");
+        return;
+    }
     if (sid == "theme")
         setTheme(qs(value));
     else if (sid == "usecustom") {
@@ -247,6 +254,14 @@ void store_pref(const std::string& sid, const std::string& value) {
         apply_prefs();
         if (in(prefs::CUSTOM_ROWS, sid)) use_custom_theme();  // changing a colour shows it
         if (sid.compare(0, 4, "tmdb") == 0 && sid != "tmdbtest") tmdb_changed();
+        if (sid == "imdb") {
+            imdb_reset();
+            if (value == "on") {
+                imdb_tried_ = false;
+                imdb_maybe_update();
+            }
+            tmdb_changed();  // the pages shown are made again with or without IMDb's rating
+        }
         if (sid == "vodprefixes") items.refreshNames();
         if (sid == "recommend" || sid == "privfav" || sid == "privcont") refresh_rec_cats();
         if (sid == "afr" && value == "off") screen_back();

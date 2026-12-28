@@ -96,7 +96,6 @@ fun VodContent(m: AppModel, W: Dp, H: Dp, level: Int) {
             }
             if (d.cast.isNotBlank()) Text("Cast:   ${d.cast}", color = Th.text2, fontSize = fsp(1.15f), maxLines = if (infoF >= 0.5f) 2 else 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(textW))
             if (d.director.isNotBlank()) Text("Director:   ${d.director}", color = Th.text2, fontSize = fsp(1.15f), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(textW))
-            d.file.ifBlank { d.ext.uppercase() }.takeIf { it.isNotBlank() }?.let { Text("File:   $it", color = Th.accent, fontSize = fsp(0.9f), maxLines = 1, overflow = TextOverflow.Ellipsis) }
             if (d.plot.isNotBlank()) {
                 // never nearer than about an inch to the group's name below: fewer lines, cut off with "..."
                 val base = if (infoF >= 0.5f) 8 else if (infoF >= 0.4f) 6 else 4
@@ -144,13 +143,14 @@ fun VodContent(m: AppModel, W: Dp, H: Dp, level: Int) {
         LazyVerticalGrid(GridCells.Fixed(cols), Modifier.offset(fs * 1.2f, gridY).size(gridW, H - gridY - fs * 0.4f), state = gs) {
             itemsIndexed(m.vodItems, key = { _, v -> v.kind + v.id }) { i, v ->
                 val cur = i == m.vodIdx && level == 0
+                LaunchedEffect(v.kind + v.id, m.imdbRev) { m.wantImdb(v) }      // IMDb's rating, when that is on
                 Box(Modifier.fillMaxWidth().height(cellH).padding(fs * 0.3f)) {
                     Column(Modifier.fillMaxSize().clip(RoundedCornerShape(fs * Th.cr * 0.4f)).background(Th.field)) {
                         Box(Modifier.weight(1f).fillMaxWidth()) {
                             if (v.icon.isNotBlank()) AsyncImage(v.icon, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                            if (v.rating.isNotEmpty()) Box(Modifier.align(Alignment.BottomStart).padding(start = fs * 0.4f, bottom = fs * 0.4f).height(fs * 1.4f)
+                            if (m.rated(v).isNotEmpty()) Box(Modifier.align(Alignment.BottomStart).padding(start = fs * 0.4f, bottom = fs * 0.4f).height(fs * 1.4f)
                                 .clip(RoundedCornerShape(fs * Th.cr * 0.25f)).background(Th.accent).padding(horizontal = fs * 0.35f), contentAlignment = Alignment.Center) {
-                                Text(v.rating, color = Th.bg, fontSize = fsp(0.8f), fontWeight = FontWeight.Bold)
+                                Text(m.rated(v), color = Th.bg, fontSize = fsp(0.8f), fontWeight = FontWeight.Bold)
                             }
                             if (v.id in favs) Text(sym("★"), color = Th.star, fontSize = fsp(1.3f), modifier = Modifier.align(Alignment.TopEnd).padding(fs * 0.3f))
                         }
@@ -215,7 +215,6 @@ private fun VodList(m: AppModel, W: Dp, H: Dp, level: Int, d: VodItem?, favs: Se
                 Text(sym((if (d.rating.isNotEmpty()) "★ ${d.rating}    " else "") + listOf(d.year, d.duration, d.genre).filter { it.isNotBlank() }.joinToString("   •   ")),
                     color = Th.text2, fontSize = fsp(1.05f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (d.cast.isNotBlank()) Text("Cast:   ${d.cast}", color = Th.text2, fontSize = fsp(0.95f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                d.file.ifBlank { d.ext.uppercase() }.takeIf { it.isNotBlank() }?.let { Text("File:   $it", color = Th.accent, fontSize = fsp(0.9f), maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 if (d.plot.isNotBlank()) Text(d.plot, color = Th.muted, fontSize = fsp(0.95f), maxLines = 6, overflow = TextOverflow.Ellipsis)
             }
         }
@@ -237,6 +236,7 @@ private fun VodList(m: AppModel, W: Dp, H: Dp, level: Int, d: VodItem?, favs: Se
         LazyColumn(Modifier.offset(fs * 1.2f, top0 + shift).size(listW, listH0 - shift), state = ls, verticalArrangement = Arrangement.spacedBy(fs * 0.25f)) {
             itemsIndexed(m.vodItems, key = { _, v -> v.kind + v.id }) { i, v ->
                 val cur = i == m.vodIdx && level == 0
+                LaunchedEffect(v.kind + v.id, m.imdbRev) { m.wantImdb(v) }      // IMDb's rating, when that is on
                 Box(Modifier.fillMaxWidth().height(rowH)) {
                     Row(Modifier.fillMaxSize().padding(fs * 0.15f).clip(RoundedCornerShape(fs * Th.cr * 0.4f)).background(if (cur) Th.cellHi else Color.Transparent).padding(horizontal = fs * 0.4f, vertical = fs * 0.3f),
                         verticalAlignment = Alignment.CenterVertically) {
@@ -247,7 +247,7 @@ private fun VodList(m: AppModel, W: Dp, H: Dp, level: Int, d: VodItem?, favs: Se
                             Text(m.vodName(v.name), color = if (cur) Th.text else Th.text2, fontSize = fsp((if (rowH < fs * 4f) 0.95f else 1.15f) * k), fontWeight = if (cur) FontWeight.Bold else FontWeight.Normal,
                                 maxLines = 1, overflow = if (cur && Th.motionFull) TextOverflow.Clip else TextOverflow.Ellipsis,
                                 modifier = Modifier.fillMaxWidth().then(if (cur && Th.motionFull) Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 700, delayMillis = 0, velocity = 45.dp) else Modifier))   // the chosen title scrolls to show all of its name
-                            if (twoLines) Text(sym((if (v.rating.isNotEmpty()) "★ ${v.rating}   " else "") + v.year), color = Th.muted, fontSize = fsp(0.85f * k), maxLines = 1, overflow = if (cur && Th.motionFull) TextOverflow.Clip else TextOverflow.Ellipsis,
+                            if (twoLines) Text(sym((if (m.rated(v).isNotEmpty()) "★ ${m.rated(v)}   " else "") + v.year), color = Th.muted, fontSize = fsp(0.85f * k), maxLines = 1, overflow = if (cur && Th.motionFull) TextOverflow.Clip else TextOverflow.Ellipsis,
                                 modifier = Modifier.fillMaxWidth().then(if (cur && Th.motionFull) Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 700, delayMillis = 0, velocity = 45.dp) else Modifier))
                         }
                         if (v.id in favs) Text(sym("★"), color = Th.star, fontSize = fsp(1.2f), modifier = Modifier.padding(start = fs * 0.4f))
@@ -326,7 +326,7 @@ fun EpisodesScreen(m: AppModel) = WithFs {
         val panelW = minOf(fs * 78f, maxWidth * 0.94f)
         val x0 = (maxWidth - panelW) / 2
         val topY = maxOf(fs, H * 0.05f)
-        TitleWithRating(m.vodName(show.name) + if (showSeasons && !inSeasons) " - " + (if (season == 0) "Specials" else "Season $season") else "", show.rating, 1.9f,
+        TitleWithRating(m.vodName(show.name) + if (showSeasons && !inSeasons) " - " + (if (season == 0) "Specials" else "Season $season") else "", m.rated(show), 1.9f,
             Modifier.offset(x0, topY).width(panelW))
         if (list.isEmpty()) Text(if (m.epsBusy) "Loading episodes…" else m.epsMsg.ifEmpty { "No episodes found" }, color = Th.muted, fontSize = fsp(1.2f),
             modifier = Modifier.offset(x0, topY + fs * 3f))

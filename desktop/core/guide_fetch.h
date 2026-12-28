@@ -138,7 +138,7 @@ public:
         return (!ec && sz > 0) ? p : "";
     }
     void request(const std::string& url, const std::string& kind = "poster") {
-        bool web = url.compare(0, 7, "http://") == 0 || url.compare(0, 8, "https://") == 0;
+        bool web = url.compare(0, 7, "http://") == 0 || url.compare(0, 8, "https://") == 0 || url.compare(0, 7, "file://") == 0;  // (file: the demo's pictures)
         if (!url.empty() && web && local(url, kind).empty()) fetcher_.request({url, kind});
     }
     void close() { fetcher_.close(); }
@@ -172,7 +172,16 @@ private:
         const std::string& kind = key.second;
         auto t0 = std::chrono::steady_clock::now();
         try {
-            std::string data = fetch_(shrink_art(url, kind));
+            std::string data;
+            if (url.compare(0, 7, "file://") == 0) {  // a picture on this computer (the demo's)
+                std::string f = url.substr(7);
+                if (f.size() > 2 && f[0] == '/' && f[2] == ':') f.erase(0, 1);  // file:///C:/x on Windows
+                auto got = fsu::read(f);
+                if (!got || got->empty() || got->size() > MAX_BYTES) throw FetchError("ValueError", "not a usable image");
+                data = std::move(*got);
+            } else {
+                data = fetch_(shrink_art(url, kind));
+            }
             double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             if (log_ && took >= 1.0) {  // a slow one: how long, how big, and how many more were waiting (the first few only)
                 bool say = false;

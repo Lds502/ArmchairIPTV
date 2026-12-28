@@ -105,7 +105,12 @@ bool archive_play(const Json& ch, double start, double stop, const std::string& 
                   std::string label = "", std::optional<double> origin = std::nullopt,
                   std::optional<double> span_end = std::nullopt, bool free = false) {
     const auto cat = catalog();
-    auto urls = cat->catchup_urls(ch, start, stop);
+    // Ask the provider for everything from the start up to now (and a margin), not just this programme: the stream then runs on through the
+    // next programmes without a break, and the guide moves with the picture. (Asking for one programme's length gave a file that stuttered
+    // and ended at the programme's end.) Never less than 30 minutes, never more than a day.
+    const double want_min = std::min(1440.0, std::max(30.0, (wall_now() - start) / 60 + 15));
+    const double url_stop = std::max(stop, start + (want_min - 2) * 60);
+    auto urls = cat->catchup_urls(ch, start, url_stop);
     if (urls.empty()) {
         emit toast("Catch-up is not available here");
         return false;
@@ -146,7 +151,10 @@ bool catchup_next(const std::string& why) {  // the address just tried gave no p
 // a catch-up stream ran out: carry on from where it stopped (the next programme), or go live once that is the present
 bool catchup_continue() {
     if (!(catchup_ && vod_) || !got_frame_) return false;
-    double wall = catchup_->t0 + pos_;
+    // mpv drops time-pos when the file ends (pos_ is then 0, which would play this programme again): go on from the last place it reported
+    double at = std::max(pos_, last_pos_);
+    if (dur_ > 0 && at > dur_ - 10) at = std::max(at, dur_);
+    double wall = catchup_->t0 + at;
     if (wall > wall_now() - 90) {
         log_line("catch-up reached the present: going live");
         goLive();
@@ -243,11 +251,10 @@ void seek_by(double secs) {
                 double oldest = wall_now() - Catalog::archive_days(catchup_->ch) * 86400.0 + 900;
                 target = std::max(std::min(target, wall_now() - 30 - catchup_->t0), oldest - catchup_->t0);
             } else {
-                if (!jump_to_ || scrub_prog_.is_null()) scrub_prog_ = prog_at(catchup_->ch.get("id"), catchup_->t0 + base);
-                double hi =
-                    std::min(scrub_prog_.is_object() ? scrub_prog_.get("stop").number() : 1e300, wall_now()) - catchup_->t0;
-                target = std::min(target, hi);
-                if (scrub_prog_.is_object()) target = std::max(target, scrub_prog_.get("start").number() - catchup_->t0);
+                // The bar may go anywhere from where this catch-up began (the programme it was opened on) to the present, across the
+                // programmes in between: the stream is one long run now, not one programme.
+                target = std::min(target, wall_now() - 30 - catchup_->t0);
+                target = std::max(target, catchup_->origin - catchup_->t0);
             }
         }
         {

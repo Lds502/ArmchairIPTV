@@ -138,7 +138,7 @@ object Reco {
     class Ranked(val rows: List<VodItem>, val unknown: List<VodItem>)
 
     /** The best [limit] of [pool] for this profile, and the films whose genre is not known yet (best guess first) for look-up. */
-    fun rank(pool: List<VodItem>, prof: Profile, seen: Set<String>, metaOf: (VodItem) -> Meta, limit: Int = 80, minRating: Double = 0.0): Ranked {
+    fun rank(pool: List<VodItem>, prof: Profile, seen: Set<String>, metaOf: (VodItem) -> Meta, limit: Int = 80, minRating: Double = 0.0, ratingOf: (VodItem) -> String = { it.rating }): Ranked {
         class S(val s: Double, val i: Int, val r: VodItem)
         val scored = ArrayList<S>(); val unknown = ArrayList<S>(); val done = HashSet<String>()
         pool.forEachIndexed { i, r ->
@@ -152,7 +152,7 @@ object Reco {
         val cmp = compareBy<S>({ -it.s }, { it.i })
         var sorted = scored.sortedWith(cmp)
         if (minRating > 0) {            // only what the provider rates at or above this (one it does not rate stays)
-            val good = sorted.filter { val v = it.r.rating.toDoubleOrNull() ?: 0.0; v <= 0.0 || v >= minRating }
+            val good = sorted.filter { val v = ratingOf(it.r).toDoubleOrNull() ?: 0.0; v <= 0.0 || v >= minRating }
             if (good.size >= 12) sorted = good      // unless that leaves too little to choose from
         }
         return Ranked(sorted.take(limit).map { it.r }, unknown.sortedWith(cmp).map { it.r })
