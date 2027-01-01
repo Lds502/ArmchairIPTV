@@ -28,7 +28,7 @@ APPIMAGE_NAME="ArmchairIPTV-$ARCH.AppImage"
 # Intel/AMD builds on Ubuntu 22.04 (glibc 2.35, so the AppImage runs on old systems). The 64-bit ARM build has to use Ubuntu 24.04 (glibc 2.39): Qt's
 # official ARM binaries need glibc 2.38, so they cannot run on 22.04. The ARM AppImage therefore runs on Raspberry Pi OS "Trixie" (glibc 2.41) and
 # newer, but not on Bookworm (glibc 2.36).
-[ "$UB_NAME" != noble ] || export PIP_BREAK_SYSTEM_PACKAGES=1   # Ubuntu 24.04's pip refuses to install outside a venv otherwise
+[ "$UB_NAME" != noble ] || export PIP_BREAK_SYSTEM_PACKAGES=1 PIP_IGNORE_INSTALLED=1   # Ubuntu 24.04's pip refuses to install outside a venv, and cannot replace a package that apt installed
 
 # --------------------------------------------------------------------------------------------------------------------------------------------
 # Step A (inside Ubuntu 22.04): installs the compiler, the development libraries and a recent Qt (Ubuntu 22.04's own Qt is too old).
@@ -60,7 +60,7 @@ done
 apt-get install -y --no-install-recommends $have
 
 echo "== Qt (official build, from download.qt.io)"
-python3 -m pip install --quiet --upgrade pip
+python3 -m pip install --quiet --upgrade pip || true   # Ubuntu 24.04 installs pip itself and cannot upgrade it; the one it has is fine
 python3 -m pip install --quiet aqtinstall meson
 qtroot=/work/qt
 want="${QT_SERIES:-6.8}"
