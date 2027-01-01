@@ -67,6 +67,36 @@ if [ ! -x "$qtroot/$ver/$QT_DIR/bin/qmake" ]; then
 fi
 echo "$qtroot/$ver/$QT_DIR" > /work/qt-prefix.txt
 
+# The qmake in Qt's official 64-bit ARM builds crashes on "qmake -query" (a known Qt fault). The app is built with CMake, which does not need qmake,
+# but the AppImage tools ask it where Qt's files are. If it crashes, it is kept as qmake.real and a small stand-in that answers -query takes its place.
+qbin="$qtroot/$ver/$QT_DIR/bin"
+if ! "$qbin/qmake" -query QT_VERSION >/dev/null 2>&1; then
+  echo "   this Qt's qmake crashes on -query; putting a stand-in in front of it"
+  [ -e "$qbin/qmake.real" ] || mv "$qbin/qmake" "$qbin/qmake.real"
+  cat > "$qbin/qmake" <<'SHIM'
+#!/bin/sh
+# Stands in for qmake's "-query" (the real one crashes). Anything else goes to the real qmake.
+here="$(cd "$(dirname "$0")" && pwd)"
+P="$(dirname "$here")"
+V="$(basename "$(dirname "$P")")"
+props() {
+  printf '%s\n' "QT_SYSROOT:" "QT_INSTALL_PREFIX:$P" "QT_INSTALL_ARCHDATA:$P" "QT_INSTALL_DATA:$P" "QT_INSTALL_DOCS:$P/doc" \
+    "QT_INSTALL_HEADERS:$P/include" "QT_INSTALL_LIBS:$P/lib" "QT_INSTALL_LIBEXECS:$P/libexec" "QT_INSTALL_BINS:$P/bin" \
+    "QT_INSTALL_TESTS:$P/tests" "QT_INSTALL_PLUGINS:$P/plugins" "QT_INSTALL_IMPORTS:$P/imports" "QT_INSTALL_QML:$P/qml" \
+    "QT_INSTALL_TRANSLATIONS:$P/translations" "QT_INSTALL_EXAMPLES:$P/examples" "QT_INSTALL_DEMOS:$P/examples" \
+    "QT_HOST_PREFIX:$P" "QT_HOST_DATA:$P" "QT_HOST_BINS:$P/bin" "QT_HOST_LIBS:$P/lib" \
+    "QMAKE_SPEC:linux-g++" "QMAKE_XSPEC:linux-g++" "QMAKE_VERSION:3.1" "QT_VERSION:$V"
+}
+if [ "$1" = "-query" ]; then
+  if [ -z "$2" ]; then props; else props | sed -n "s/^$2://p"; fi
+  exit 0
+fi
+exec "$here/qmake.real" "$@"
+SHIM
+  chmod +x "$qbin/qmake"
+  "$qbin/qmake" -query QT_VERSION
+fi
+
 echo
 echo "== what is here"
 set +o pipefail                       # `ldd --version | head -1` ends with a harmless broken-pipe
