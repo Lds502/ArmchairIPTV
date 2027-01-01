@@ -140,6 +140,21 @@ The first run installs the compiler, Qt, libmpv and the other libraries with pac
 - To change the content, edit the tables at the top of `tools/make_demo.py` and run `python3 tools/make_demo.py` (needs Pillow). It rewrites `demo/art/` and `core/demo_data.h`.
 - Screenshots: switch the theme, layout and poster size in Settings first. A `--windowed` window is whatever size you drag it to; for 1920x1080 shots drag it to the full screen size or use your desktop's screenshot tool.
 
+## Raspberry Pi (64-bit ARM)
+
+`tools/build_appimage.sh` also builds on a 64-bit ARM computer: it picks `aarch64` by itself and makes `ArmchairIPTV-aarch64.AppImage` (the release workflow calls it `ArmchairIPTV-linux-aarch64.AppImage`). In the release workflow it is the `linux-arm` job, which runs on GitHub's ARM runner and is allowed to fail without stopping the release.
+Not tried on a real Pi. Known gaps: video is decoded in software (the hardware decoders of the Pi, `v4l2m2m`, are not set up yet), and the NVIDIA code is left out on ARM.
+
+## Updates
+
+The app asks GitHub once a day, a few seconds after it starts, whether a newer release is out (Settings > System > Look for updates switches that off; Check for updates now asks at once). If there is one it shows what is new and asks. On Yes it downloads the file, checks it against the release's `SHA256SUMS` and installs it:
+
+- an AppImage replaces its own file (it needs the folder to be writable) and starts again;
+- the Windows installer is run quietly with `/SILENT` and starts the app again; the zip version has no installer to run;
+- a build from source only gets the release page.
+
+It never offers an update while a channel is playing (a notice appears instead), and not while a recording is running. The check and the download code are in `core/update.h` (tested by `tests/test_update.cpp`) and `qt/backend/update.inc`, and the release workflow adds the `SHA256SUMS` file.
+
 ## Debug mode
 
 The stutter checks (window hold-up watcher, `screen:`/`gpu:`/`drawing:`/`playback:`/`memory:` log lines, slow mpv call timing, timing the graphics chip on every picture) are off by default because they cost a little all the time. Turn them on with `--debug`, `ARMCHAIR_DEBUG=1`, or an empty file named `debug` in the app's folder (`~/.cache/armchairiptv/` on Linux, `%LOCALAPPDATA%\ArmchairIPTV\` on Windows, which also works for a program started from a shortcut). Debug mode also shows the key-hint strip at the bottom of the TV screen and logs every 300th picture drawn. Freeze reports (`FROZEN:`) and stall lines are always on.

@@ -73,7 +73,7 @@ fun SettingsScreen(m: AppModel) = WithFs {
     var draft by remember { mutableStateOf("") }
     val editFr = remember { FocusRequester() }
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
-    LaunchedEffect(editing) { try { if (editing != null) editFr.requestFocus() else fr.requestFocus() } catch (_: Exception) { } }
+    LaunchedEffect(editing, m.updPhase.isEmpty()) { try { if (editing != null) editFr.requestFocus() else fr.requestFocus() } catch (_: Exception) { } }
     // Back while typing, including once the keyboard has been closed (the box has lost focus by then and the key would go on to the app): cancel the entry
     BackHandler(enabled = editing != null) { editing = null }
 
@@ -138,6 +138,9 @@ fun SettingsScreen(m: AppModel) = WithFs {
             head("Start again"),
             SRow("_reset", "Reset all settings", "Puts every setting back to how a new install has it. Playlists, favourites, history and recordings are kept.", "action", confirm = true, act = { m.resetSettings() }),
             SRow("_wipe", "Reset everything", "Erases all settings, playlists, favourites, history and saved lists, then restarts the app as new. Recordings are kept.", "action", confirm = true, act = { m.resetEverything() }),
+            head("Updates"),
+            opt("updates", "Look for updates", "Asks GitHub once a day, when the app starts, whether a newer version is out, and offers it. Nothing else is sent. Off: it never asks unless you choose Check now.", "updates", "on", ONOFF),
+            SRow("updatecheck", "Check for updates now", "Asks GitHub now. If there is a newer version you can install it from here. Enter checks.", "action", m.updateNote.ifEmpty { "Version $appVersion" }, act = { m.checkForUpdate(true) }),
             head("About"),
             SRow("version", "Version", "ArmchairIPTV for Android TV. Quote this when reporting a problem.", "info", appVersion))
         "movies" -> listOf(

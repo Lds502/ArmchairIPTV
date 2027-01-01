@@ -135,7 +135,7 @@ class MainActivity : ComponentActivity() {
                     val rootView = androidx.compose.ui.platform.LocalView.current
                     SideEffect { rootView.keepScreenOn = keepOn }   // artwork fades in with Animations on
                     // phones and tablets (or Settings > System > Interface): the touch layout, its own screens and the same player
-                    if (Th.touch) { TouchRoot(model); if (model.importing) ImportScreen(model); return@Box }
+                    if (Th.touch) { TouchRoot(model); if (model.importing) ImportScreen(model); if (model.updPhase.isNotEmpty()) UpdateDialog(model); return@Box }
                     // The full-screen player is composed in one fixed place, over the guide, so its picture can grow out of the preview tile and shrink back into it.
                     //  - Opening it: the guide stays underneath while the picture grows and fades the guide to black; then the guide is dropped (inPlayer).
                     //  - Back: model.exiting keeps the player up while the guide builds underneath; the picture shrinks into the tile, then finishExit() lets it go.
@@ -193,6 +193,7 @@ class MainActivity : ComponentActivity() {
                     LaunchedEffect(booted) { if (booted) { kotlinx.coroutines.delay(1600); settled = true } }
                     Splash(booted && settled && !model.guideHold, model.error ?: if (model.guideHold) "Updating the TV guide…" else if (model.loading) "Getting things ready…" else "Starting…")
                     if (model.importing) ImportScreen(model)
+                    if (model.updPhase.isNotEmpty()) UpdateDialog(model)
                 }
               }
             }

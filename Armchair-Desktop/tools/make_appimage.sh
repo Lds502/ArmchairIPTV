@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds ArmchairIPTV-x86_64.AppImage from a finished build of the C++ app. Needs internet (it fetches linuxdeploy and appimagetool).
+# Builds ArmchairIPTV-<arch>.AppImage (x86_64, or aarch64 on a 64-bit ARM computer such as a Raspberry Pi) from a finished build of the C++ app. Needs internet (it fetches linuxdeploy and appimagetool).
 #
 #   bash tools/make_appimage.sh [build folder] [folder for the AppImage]
 #
@@ -15,6 +15,11 @@
 # distribution (Ubuntu 22.04): that is the next stage, not this script.
 set -euo pipefail
 trap 'echo "FAILED at line $LINENO: $BASH_COMMAND" >&2' ERR
+case "$(uname -m)" in
+  x86_64|amd64) ARCH=x86_64 ;;
+  aarch64|arm64) ARCH=aarch64 ;;
+  *) echo "This computer is $(uname -m); only x86_64 and aarch64 (64-bit ARM) are supported."; exit 1 ;;
+esac
 here="$(cd "$(dirname "$0")" && pwd)"
 src="$(dirname "$here")"
 build="${1:-$src/build}"
@@ -36,9 +41,9 @@ fetch() {   # fetch <file> <url>: once, kept for next time
   echo "== downloading $1"
   curl -fL --retry 3 -o "$tools/$1.part" "$2" && mv "$tools/$1.part" "$tools/$1" && chmod +x "$tools/$1"
 }
-fetch linuxdeploy-x86_64.AppImage https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
-fetch linuxdeploy-plugin-qt-x86_64.AppImage https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
-fetch appimagetool-x86_64.AppImage https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+fetch linuxdeploy-$ARCH.AppImage https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-$ARCH.AppImage
+fetch linuxdeploy-plugin-qt-$ARCH.AppImage https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-$ARCH.AppImage
+fetch appimagetool-$ARCH.AppImage https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-$ARCH.AppImage
 
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 app="$work/AppDir"
@@ -130,7 +135,7 @@ for g in 'libGL.so*' 'libGLX*' 'libGLdispatch*' 'libOpenGL.so*' 'libEGL.so*' 'li
   excl+=(--exclude-library "$g")
 done
 echo "   leaving out ${#excl[@]} graphics, sound and (light kind) video libraries (they come from the computer)"
-"$tools/linuxdeploy-x86_64.AppImage" --appdir "$app" \
+"$tools/linuxdeploy-$ARCH.AppImage" --appdir "$app" \
   --executable "$app/usr/bin/armchairiptv" \
   --desktop-file "$work/armchairiptv.desktop" --icon-file "$work/armchairiptv.png" --icon-filename armchairiptv \
   "${libs[@]}" "${excl[@]}"
@@ -147,7 +152,7 @@ here="$(dirname "$(readlink -f "$0")")"
 if [ -z "${LIBVA_DRIVERS_PATH:-}" ]; then
   p=""
   # the "freeworld" and "nonfree" folders first: they hold the drivers that can decode H.264 and HEVC (Fedora's plain ones cannot), and libva uses the first driver it finds
-  for d in /usr/lib64/dri-nonfree /usr/lib64/dri-freeworld /usr/lib/x86_64-linux-gnu/dri-nonfree /usr/lib/x86_64-linux-gnu/dri /usr/lib64/dri /usr/lib/dri /usr/lib64/va /usr/lib/va; do
+  for d in /usr/lib64/dri-nonfree /usr/lib64/dri-freeworld /usr/lib/x86_64-linux-gnu/dri-nonfree /usr/lib/x86_64-linux-gnu/dri /usr/lib/aarch64-linux-gnu/dri /usr/lib64/dri /usr/lib/dri /usr/lib64/va /usr/lib/va; do
     [ -d "$d" ] && p="${p:+$p:}$d"
   done
   [ -n "$p" ] && export LIBVA_DRIVERS_PATH="$p"
@@ -168,10 +173,10 @@ fi
 echo "== AppImage"
 chmod -R a+rX "$app"   # other users must be able to read every file (appimagetool refuses otherwise)
 mkdir -p "$out"
-dest="$out/ArmchairIPTV-x86_64.AppImage"
+dest="$out/ArmchairIPTV-$ARCH.AppImage"
 # Written under another name and then moved into place, so an old copy that is still running does not block it ("Text file busy")
 rm -f "$dest.new"
-ARCH=x86_64 "$tools/appimagetool-x86_64.AppImage" "$app" "$dest.new"
+ARCH=$ARCH "$tools/appimagetool-$ARCH.AppImage" "$app" "$dest.new"
 mv -f "$dest.new" "$dest"
 echo
 echo "Made $dest ($(du -h "$dest" | cut -f1))"

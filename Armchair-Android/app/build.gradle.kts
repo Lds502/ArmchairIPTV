@@ -18,8 +18,8 @@ android {
         applicationId = "app.armchair.tv"
         minSdk = 22          // Fire OS 5 / older Fire Sticks
         targetSdk = 34
-        versionCode = 11
-        versionName = "0.9.2"
+        versionCode = 12
+        versionName = "0.9.3"
     }
     signingConfigs {
         if (keystoreProps.isNotEmpty()) {

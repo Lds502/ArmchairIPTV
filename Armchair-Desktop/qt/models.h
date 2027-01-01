@@ -1,5 +1,5 @@
 // The channel grid's and the poster grid's models for QML (model.py): QAbstractListModel on top of core/channel_model.h.
-// NOT COMPILED OR TESTED YET: it needs Qt 6 and is built with the application. The logic underneath is tested (run_model_cases).
+// NOT COMPILED OR TESTED YET: it needs Qt 6 and is built with the application. The logic underneath is tested in the core tests.
 #pragma once
 #include <QAbstractListModel>
 #include <QByteArray>

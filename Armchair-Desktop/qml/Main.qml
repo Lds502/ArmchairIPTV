@@ -3571,6 +3571,15 @@ Window {
         onActiveChanged: if (!active) nav.forceActiveFocus()
     }
 
+    UpdateDialog {
+        id: updateDialog
+        z: 130
+        th: root.th
+        fs: root.fs
+        cr: root.cr
+        onClosed: { if (settings.shown) settings.item.forceActiveFocus(); else nav.forceActiveFocus() }
+    }
+
     Lazy {
         id: setup
         z: 100

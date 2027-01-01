@@ -1,5 +1,5 @@
 // Generated from Python (Unicode 15.1.0): str.lower() for every character, and the two properties the final-sigma rule reads.
-// Do not edit; regenerate with tests/compare_python/make_case_table.py.
+// Do not edit; regenerate with tools/make_case_table.py.
 #pragma once
 #include <cstdint>
 namespace arm {

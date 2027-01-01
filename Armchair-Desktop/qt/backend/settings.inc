@@ -105,6 +105,7 @@ std::string pref_text(const prefs::Setting& st, const std::string& value) {
     if (st.id == "account") return account_.empty() ? "Not checked yet" : account_;
     if (st.id == "library") return library_.empty() ? "Not checked yet" : library_;
     if (st.id == "imdbupdate") return imdb_status();
+    if (st.id == "updatecheck") return update_status();
     if (st.id == "tmdbtest")
         return !tmdb_note_.empty() ? tmdb_note_ : (tmdb_key().empty() ? "Enter a key first" : "Not checked yet");
     if (st.id == "tmdbkey")

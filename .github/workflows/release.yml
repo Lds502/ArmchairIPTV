@@ -49,6 +49,34 @@ jobs:
           path: ArmchairIPTV-linux-x86_64.AppImage
           if-no-files-found: error
 
+  linux-arm:
+    # The Raspberry Pi build (64-bit ARM: Pi 4 and 5 with a 64-bit system). It is an extra: if it fails, the release still goes out without it.
+    needs: version
+    runs-on: ubuntu-24.04-arm
+    container: ubuntu:22.04
+    continue-on-error: true
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - run: ln -s "$PWD/Armchair-Desktop" /src && mkdir /work /out
+      - run: bash /src/tools/build_appimage.sh --inside step_a
+      - run: bash /src/tools/build_appimage.sh --inside step_b
+      - run: bash /src/tools/build_appimage.sh --inside step_c
+      - name: Tests
+        run: |
+          export LD_LIBRARY_PATH="/work/prefix/lib:/work/ffmpeg/lib:$(cat /work/qt-prefix.txt)/lib"
+          cmake --build /work/build-app
+          ctest --test-dir /work/build-app --output-on-failure
+      - run: bash /src/tools/build_appimage.sh --inside step_d
+      - run: mv /out/ArmchairIPTV-aarch64.AppImage ArmchairIPTV-linux-aarch64.AppImage
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-arm
+          path: ArmchairIPTV-linux-aarch64.AppImage
+          if-no-files-found: error
+
   windows:
     needs: version
     runs-on: windows-2022
@@ -113,8 +141,9 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: github.ref_type == 'tag'
-    needs: [linux, windows, android]
+    # the Raspberry Pi build is optional: the release goes out with or without it
+    if: ${{ !cancelled() && github.ref_type == 'tag' && needs.linux.result == 'success' && needs.windows.result == 'success' && needs.android.result == 'success' }}
+    needs: [linux, linux-arm, windows, android]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -124,6 +153,8 @@ jobs:
         with:
           path: files
           merge-multiple: true
+      - name: Checksums (the apps check their downloads against this when they update themselves)
+        run: cd files && sha256sum * > SHA256SUMS && cat SHA256SUMS
       - name: Make a draft release
         env:
           GH_TOKEN: ${{ github.token }}

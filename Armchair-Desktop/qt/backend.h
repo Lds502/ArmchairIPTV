@@ -3,6 +3,7 @@
 // (settingRows, stepSetting ...), films and shows, search, favourites screens, playlist screens, recording, library, theme/layout
 // properties. NOT COMPILED OR TESTED YET: it needs Qt 6 and is built with the application (AUTOMOC).
 #pragma once
+#include <QDesktopServices>
 #include <QDir>
 #include <QFontDatabase>
 #include <QCoreApplication>
@@ -37,6 +38,7 @@
 #include "../core/applog.h"
 #include "../core/gpumon.h"
 #include "../core/trailer.h"
+#include "../core/update.h"
 #include "app_icon.h"
 #include "keep_awake.h"
 #include "mpv_video.h"
@@ -87,6 +89,11 @@ class Backend : public QObject {
     Q_PROPERTY(bool importing READ importing NOTIFY importChanged)
     Q_PROPERTY(QString importText READ importText NOTIFY importChanged)
     Q_PROPERTY(double importFraction READ importFraction NOTIFY importChanged)
+    Q_PROPERTY(bool updateShown READ updateShown NOTIFY updateChanged)
+    Q_PROPERTY(QString updateTitle READ updateTitle NOTIFY updateChanged)
+    Q_PROPERTY(QString updateText READ updateText NOTIFY updateChanged)
+    Q_PROPERTY(double updateFraction READ updateFraction NOTIFY updateChanged)
+    Q_PROPERTY(QVariantList updateRows READ updateRows NOTIFY updateChanged)
     Q_PROPERTY(bool lightMode READ lightMode NOTIFY settingsChanged)
     Q_PROPERTY(bool embedded READ embedded CONSTANT)
     Q_PROPERTY(bool playing READ playing NOTIFY playerChanged)
@@ -222,7 +229,11 @@ public:
             }  // on this thread, in both modes: a second thread starting mpv while the first Enter asks for it crashed the window
                // mode
             begin_load();
+            QTimer::singleShot(8000, this, [this] { update_check(false); });  // later, so it never slows the start
         });
+    }
+    Q_INVOKABLE void updateAction(const QString& id) {
+        guarded("updateAction", [this, id] { update_action(ss(id)); });
     }
     Q_INVOKABLE void rememberGroup(const QString& code) {
         store_.set("armchair/lastgroup_" + section_ + "_" + ss(groupBy()), ss(code));
@@ -747,6 +758,8 @@ public:
                 run_tmdb_check();
             else if (sid == "imdbupdate")
                 imdb_update();
+            else if (sid == "updatecheck")
+                update_check(true);
             else if (sid == "exportsettings")
                 export_settings();
             else if (sid == "importsettings")
@@ -2259,6 +2272,7 @@ signals:
     void groupByChanged();
     void loadingChanged();
     void importChanged();
+    void updateChanged();
     void logosChanged();
     void searchChanged();
     void settingsChanged();
@@ -2315,6 +2329,7 @@ private:
 #include "backend/live_extras.inc"            // Live-TV extras: catch-up, rewinding, recording (internals)
 #include "backend/search_and_favourites.inc"  // Search and favourites (internals)
 #include "backend/films_and_shows.inc"        // Films and shows (internals)
+#include "backend/update.inc"             // Updates: the check, the dialog's state, download and install (internals)
 #include "backend/library.inc"                // The library, recommendations, TMDB and the settings files (internals)
 #include "backend/desktop.inc"  // Desktop integration: refresh-rate matching, keep-awake, the GPU monitor, autostart, the window icon, trailers
 #include "backend/diagnostics.inc"  // Debug mode: the window-thread watcher and the graphics-card note

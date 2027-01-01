@@ -68,6 +68,7 @@ It is a player: you need to have your own playlist or an account from a service 
 - Built for a remote or keyboard from the couch: an icon rail that opens to text, big type and one-key actions. The Android version also has a touch interface for phones and tablets.
 - Themes, accent colours, a fully custom theme, font and corner styles, menu and preview sizes, and light mode.
 - Export and import of settings, and two resets in Settings > System: "Reset all settings" and "Reset everything".
+- Update notices: once a day, when it starts, the app asks GitHub whether a newer release is out and offers to install it (Settings > System > Look for updates turns this off).
 - Debug mode for tracking down playback problems (see the notes in `Armchair-Desktop/` and `Armchair-Android/`).
 
 Some settings exist on one platform only, so the settings lists differ a little between them.
@@ -85,8 +86,18 @@ Taken in demo mode (`armchairiptv --demo`), which uses invented channels, films 
 
 ## Downloads
 
-Releases are on the [Releases page](../../releases): a Linux AppImage, a Windows installer and zip, and an Android APK.
+Releases are on the [Releases page](../../releases): a Linux AppImage (Intel/AMD), a Linux AppImage for the Raspberry Pi (`ArmchairIPTV-linux-aarch64.AppImage`), a Windows installer and zip, and an Android APK.
+**Raspberry Pi.** The `aarch64` AppImage is for a Pi 4 or Pi 5 running a 64-bit system (Raspberry Pi OS 64-bit, Bookworm or newer). It is new and has not been tried on real hardware yet, so expect rough edges; please report what you see. Video is decoded in software for now, which is fine for most SD and 720p channels but may drop frames on 1080p. Make it executable (`chmod +x`) and run it. It is an extra in each release: if the ARM build fails, the release goes out without it.
+
 Windows will say "unknown publisher" because the program is not code-signed: choose More info > Run anyway.
+
+**Updates.** Once a day, when the app starts, it asks GitHub's releases list whether a newer version is out (nothing else is sent, and Settings > System > Look for updates switches it off). If there is one, it says so and asks. On Yes it downloads the file, checks it against the release's `SHA256SUMS` list and installs it:
+
+- **Linux AppImage (Intel/AMD or Raspberry Pi):** replaces its own file and starts again. A copy built from source, or in a folder you cannot write to, only gets the release page.
+- **Windows installer:** runs the installer quietly and starts the app again. The zip version only gets the release page.
+- **Android:** hands the APK to Android's own installer, which asks you to confirm (and, the first time, to allow ArmchairIPTV to install apps). The app closes while it installs.
+
+Pre-releases are offered too, for now. Updating works from the first version that has this feature onwards, so older versions need one manual update first.
 
 ## Building
 
@@ -99,7 +110,7 @@ cd ArmchairIPTV
 
 Linux and Windows are built from [`Armchair-Desktop/`](Armchair-Desktop) and Android from [`Armchair-Android/`](Armchair-Android). They are separate builds, so you only need the part for the system you want.
 Builds you make yourself are not signed with the project's keys, which matters only for Android and Windows (see the notes in each section).
-More notes are in [`Armchair-Desktop/BUILD-APP.md`](Armchair-Desktop/BUILD-APP.md), [`Armchair-Desktop/BUILD-WINDOWS.md`](Armchair-Desktop/BUILD-WINDOWS.md) and [`Armchair-Android/README.md`](Armchair-Android/README.md), and [`Armchair-Desktop/CODE-MAP.md`](Armchair-Desktop/CODE-MAP.md) explains how the code is laid out.
+More notes are in [`Armchair-Desktop/README.md`](Armchair-Desktop/README.md) (Linux and Windows, demo mode, debug mode) and [`Armchair-Android/README.md`](Armchair-Android/README.md), and [`Armchair-Desktop/CODE-MAP.md`](Armchair-Desktop/CODE-MAP.md) explains how the code is laid out.
 
 ### Linux
 

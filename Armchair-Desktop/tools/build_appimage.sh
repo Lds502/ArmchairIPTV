@@ -4,7 +4,7 @@
 #   bash tools/build_appimage.sh
 #
 # The first time it also sets up the Ubuntu system, Qt and libmpv (about 30 minutes, steps A and B). After that only the app is rebuilt (a minute
-# or two). The AppImage appears next to the source folder: ArmchairIPTV-x86_64.AppImage
+# or two). The AppImage appears next to the source folder: ArmchairIPTV-x86_64.AppImage (ArmchairIPTV-aarch64.AppImage on a 64-bit ARM computer such as a Raspberry Pi 4 or 5)
 #
 #   FORCE=1 bash tools/build_appimage.sh     builds Qt's setup and libmpv again (to pick up a newer mpv or libplacebo)
 #   CLEAN=1 bash tools/build_appimage.sh     rebuilds the app from nothing
@@ -18,6 +18,14 @@
 set -Eeuo pipefail   # (-E: the error note below also applies inside the steps)
 trap 'echo "FAILED at line $LINENO: $BASH_COMMAND" >&2' ERR
 
+# The same file builds for 64-bit Intel/AMD (x86_64) and 64-bit ARM (aarch64: Raspberry Pi 4 and 5 with a 64-bit system). Everything that differs is named here.
+case "$(uname -m)" in
+  x86_64|amd64)  ARCH=x86_64;  QT_HOST=linux;       QT_ARCH=linux_gcc_64;    QT_DIR=gcc_64;    FF_KIND=linux64;    UB_ARCH=amd64; APT_BASE=http://archive.ubuntu.com/ubuntu; APT_SEC=http://security.ubuntu.com/ubuntu ;;
+  aarch64|arm64) ARCH=aarch64; QT_HOST=linux_arm64; QT_ARCH=linux_gcc_arm64; QT_DIR=gcc_arm64; FF_KIND=linuxarm64; UB_ARCH=arm64; APT_BASE=http://ports.ubuntu.com/ubuntu-ports; APT_SEC=http://ports.ubuntu.com/ubuntu-ports ;;
+  *) echo "This computer is $(uname -m); only x86_64 and aarch64 (64-bit ARM) are supported."; exit 1 ;;
+esac
+APPIMAGE_NAME="ArmchairIPTV-$ARCH.AppImage"
+
 # --------------------------------------------------------------------------------------------------------------------------------------------
 # Step A (inside Ubuntu 22.04): installs the compiler, the development libraries and a recent Qt (Ubuntu 22.04's own Qt is too old).
 # --------------------------------------------------------------------------------------------------------------------------------------------
@@ -30,10 +38,10 @@ trap '[ -n "${OWNER:-}" ] && chown -R "$OWNER" /work /out 2>/dev/null || true' E
 export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
 
 echo "== the package sources"
-cat > /etc/apt/sources.list <<'R'
-deb http://archive.ubuntu.com/ubuntu jammy main universe
-deb http://archive.ubuntu.com/ubuntu jammy-updates main universe
-deb http://security.ubuntu.com/ubuntu jammy-security main universe
+cat > /etc/apt/sources.list <<R
+deb $APT_BASE jammy main universe
+deb $APT_BASE jammy-updates main universe
+deb $APT_SEC jammy-security main universe
 R
 echo 'APT::Sandbox::User "root";' > /etc/apt/apt.conf.d/99armchair
 apt-get update
@@ -51,13 +59,13 @@ python3 -m pip install --quiet --upgrade pip
 python3 -m pip install --quiet aqtinstall meson
 qtroot=/work/qt
 want="${QT_SERIES:-6.8}"
-ver="$(python3 -m aqt list-qt linux desktop --spec "$want" 2>/dev/null | tr ' ' '\n' | grep -E "^$want\.[0-9]+$" | sort -V | tail -1 || true)"
-[ -n "$ver" ] || { echo "aqt found no Qt $want. Versions it knows:"; python3 -m aqt list-qt linux desktop || true; exit 1; }
-if [ ! -x "$qtroot/$ver/gcc_64/bin/qmake" ]; then
+ver="$(python3 -m aqt list-qt "$QT_HOST" desktop --spec "$want" 2>/dev/null | tr ' ' '\n' | grep -E "^$want\.[0-9]+$" | sort -V | tail -1 || true)"
+[ -n "$ver" ] || { echo "aqt found no Qt $want. Versions it knows:"; python3 -m aqt list-qt "$QT_HOST" desktop || true; exit 1; }
+if [ ! -x "$qtroot/$ver/$QT_DIR/bin/qmake" ]; then
   echo "   installing Qt $ver"
-  python3 -m aqt install-qt linux desktop "$ver" linux_gcc_64 --outputdir "$qtroot"
+  python3 -m aqt install-qt "$QT_HOST" desktop "$ver" "$QT_ARCH" --outputdir "$qtroot"
 fi
-echo "$qtroot/$ver/gcc_64" > /work/qt-prefix.txt
+echo "$qtroot/$ver/$QT_DIR" > /work/qt-prefix.txt
 
 echo
 echo "== what is here"
@@ -104,14 +112,14 @@ if [ -z "$url" ] && [ ! -e "$ff/lib/libavcodec.so" ]; then
   url="$(curl -fsSL --retry 3 https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/latest | python3 -c '
 import json, re, sys
 urls = [a["browser_download_url"] for a in json.load(sys.stdin)["assets"]]
-urls = [u for u in urls if "linux64-gpl-shared" in u and u.endswith(".tar.xz")]
+urls = [u for u in urls if sys.argv[1] + "-gpl-shared" in u and u.endswith(".tar.xz")]
 def ver(u):
     m = re.search(r"ffmpeg-n(\d+)\.(\d+)", u)
     return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
 urls.sort(key=ver)
 print(urls[-1] if urls else "")
-')"
-  [ -n "$url" ] || { echo "Could not find a linux64-gpl-shared ffmpeg build on GitHub. Set FFMPEG_URL to one."; exit 1; }
+' "$FF_KIND")"
+  [ -n "$url" ] || { echo "Could not find a $FF_KIND-gpl-shared ffmpeg build on GitHub. Set FFMPEG_URL to one."; exit 1; }
   echo "   $url"
 fi
 if [ ! -e "$ff/lib/libavcodec.so" ]; then
@@ -179,6 +187,7 @@ ninja -C "$srcd/libdisplay-info/build" install
 fi
 
 echo "== nv-codec-headers"
+if [ "$ARCH" != x86_64 ]; then echo "   (NVIDIA decoding is for Intel/AMD computers, skipped on $ARCH)"; else
 # Headers only (no library): they let mpv hand NVIDIA's decoded pictures straight to the graphics card ("nvdec", not the slower "nvdec-copy"). The NVIDIA driver is found when the program runs.
 if [ -e "$prefix/lib/pkgconfig/ffnvcodec.pc" ]; then echo "   already installed"; else
 ntag="${NVCODEC_TAG:-$(git ls-remote --tags --refs https://github.com/FFmpeg/nv-codec-headers.git 'n*' | sed 's|.*refs/tags/||' | grep -E '^n[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)}"; echo "   $ntag"
@@ -186,6 +195,7 @@ ntag="${NVCODEC_TAG:-$(git ls-remote --tags --refs https://github.com/FFmpeg/nv-
 rm -rf "$srcd/nv-codec-headers"
 clone https://github.com/FFmpeg/nv-codec-headers.git "$ntag" "$srcd/nv-codec-headers"
 make -C "$srcd/nv-codec-headers" install PREFIX="$prefix" LIBDIR=lib
+fi
 fi
 
 echo "== libva"
@@ -219,11 +229,12 @@ opts=()
 want() {   # want <option> <value>
   if grep -q "option('$1'" "$optfile"; then opts+=("-D$1=$2"); else echo "   (this mpv has no option $1, skipped)"; fi
 }
+cuda=enabled; [ "$ARCH" = x86_64 ] || cuda=disabled   # NVIDIA's decoder exists only on Intel/AMD computers
 for o in libmpv=true cplayer=false tests=false gpl=true lua=luajit \
          vulkan=disabled shaderc=disabled vdpau=disabled cdda=disabled dvdnav=disabled libbluray=disabled \
          sdl2=disabled sdl2-audio=disabled sdl2-video=disabled sdl2-gamepad=disabled caca=disabled sixel=disabled jack=disabled openal=disabled \
          libarchive=disabled rubberband=disabled zimg=disabled manpage-build=disabled html-build=disabled pdf-build=disabled \
-         vaapi=enabled egl=enabled gl=enabled cuda-hwaccel=enabled cuda-interop=enabled drm=enabled wayland=auto x11=auto pulse=auto alsa=auto pipewire=auto; do
+         vaapi=enabled egl=enabled gl=enabled cuda-hwaccel=$cuda cuda-interop=$cuda drm=enabled wayland=auto x11=auto pulse=auto alsa=auto pipewire=auto; do
   want "${o%%=*}" "${o#*=}"
 done
 meson setup "$srcd/mpv/build" "$srcd/mpv" --prefix "$prefix" --libdir lib --buildtype release "${opts[@]}"
@@ -279,10 +290,10 @@ echo "Step C is done."
 # --------------------------------------------------------------------------------------------------------------------------------------------
 step_d() {
 # Step D, run inside Ubuntu 22.04 by run.sh: makes the AppImage from the step C build, with libmpv and ffmpeg inside.
-# The result, ArmchairIPTV-x86_64.AppImage, lands in the folder above the source (next to the tarball's folder).
+# The result, ArmchairIPTV-<x86_64 or aarch64>.AppImage, lands in the folder above the source (next to the tarball's folder).
 set -euo pipefail
 trap 'echo "FAILED at line $LINENO: $BASH_COMMAND" >&2' ERR
-trap '[ -n "${OWNER:-}" ] && chown "$OWNER" /out/ArmchairIPTV-x86_64.AppImage 2>/dev/null || true' EXIT
+trap '[ -n "${OWNER:-}" ] && chown "$OWNER" /out/$APPIMAGE_NAME 2>/dev/null || true' EXIT
 export LC_ALL=C.UTF-8 PATH=/usr/local/bin:$PATH
 qt="$(cat /work/qt-prefix.txt)"; prefix=/work/prefix; ff=/work/ffmpeg
 [ -x /work/build-app/armchairiptv ] || { echo "Run step_c.sh first"; exit 1; }
@@ -292,14 +303,14 @@ bash /src/tools/make_appimage.sh /work/build-app /out
 echo
 echo "== what the AppImage still needs from the computer it runs on"
 tmp="$(mktemp -d)"; cd "$tmp"
-APPIMAGE_EXTRACT_AND_RUN=1 /out/ArmchairIPTV-x86_64.AppImage --appimage-extract >/dev/null
+APPIMAGE_EXTRACT_AND_RUN=1 /out/$APPIMAGE_NAME --appimage-extract >/dev/null
 bundled="$(ls squashfs-root/usr/lib | sort -u)"
 for f in squashfs-root/usr/bin/armchairiptv squashfs-root/usr/lib/*.so*; do readelf -d "$f" 2>/dev/null | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p'; done | sort -u |
-  grep -vxF "$bundled" | grep -vE '^(libc|libm|libdl|libpthread|librt|libresolv|libutil|ld-linux-x86-64|libgcc_s|libstdc\+\+|libanl|libnsl)\.so' || true
+  grep -vxF "$bundled" | grep -vE '^(libc|libm|libdl|libpthread|librt|libresolv|libutil|ld-linux-x86-64|ld-linux-aarch64|libgcc_s|libstdc\+\+|libanl|libnsl)\.so' || true
 echo "-- the newest glibc any packed library asks for (must be 2.35 or less):"
 for f in squashfs-root/usr/bin/armchairiptv squashfs-root/usr/lib/*.so*; do objdump -T "$f" 2>/dev/null; done | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
 echo
-echo "Done: ArmchairIPTV-x86_64.AppImage"
+echo "Done: $APPIMAGE_NAME"
 }
 
 # ---------------------------------------------------------------- on your computer
@@ -320,12 +331,12 @@ inside_ubuntu() {   # runs one step in the Ubuntu 22.04 system
   echo "== using $mode"
 
   if [ ! -x "$root/bin/bash" ]; then
-    local tarball="$cache/ubuntu-base-22.04-amd64.tar.gz"
+    local tarball="$cache/ubuntu-base-22.04-$UB_ARCH.tar.gz"
     if [ ! -s "$tarball" ]; then
       echo "== downloading the Ubuntu 22.04 base system"
       local ok="" v
       for v in 22.04.5 22.04.4 22.04.3; do
-        if curl -fL --retry 3 -o "$tarball.part" "https://cdimage.ubuntu.com/ubuntu-base/releases/22.04/release/ubuntu-base-$v-base-amd64.tar.gz"; then mv "$tarball.part" "$tarball"; ok=1; break; fi
+        if curl -fL --retry 3 -o "$tarball.part" "https://cdimage.ubuntu.com/ubuntu-base/releases/22.04/release/ubuntu-base-$v-base-$UB_ARCH.tar.gz"; then mv "$tarball.part" "$tarball"; ok=1; break; fi
       done
       [ -n "$ok" ] || { echo "Could not download ubuntu-base 22.04 from cdimage.ubuntu.com"; exit 1; }
     fi

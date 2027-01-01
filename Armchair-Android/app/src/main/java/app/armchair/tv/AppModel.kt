@@ -885,7 +885,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
     fun resetSettings() {
         toggleAutoResume(false); guideHours = 24; store.guideHours = 24
-        for (k in listOf("cset","favrow","recprev","searchprev","savesearch","keepon","recpath","theme","accent","appicon","corners","poster","stream","buffer","skip","aspect","fps","alang","slang","slang2","subs","subsize","subpos","subcolour","subbox","vidclocksize","sortby","favfirst","epgshift","epgdays","epgdesc","epgextra","adecoder","udpproxy","logosprio","logosdir","logosfuzzy","uitrans","reconnect","rewind","surround","ua","clean","vodclean","vodprefixes","vodgroups","preview","menu","previewsize","info","usecustom","cbg","ctext","csurface","caccent","motion","backexit","backfull","backplay","privfav","privcont","private","hudsecs","vidclock","blackswitch","histdelay","skipbtn","skip","recentrow","font","navsound","navvol","histrange","vodview","recdir","decoder","normalise","passthrough","groupby","grouporder","pins","layoutstyle","rowlist","rowtitles","guidelite","guidespan","previewside","reclimit","prerec","recommend","interface","touchsize","themeshade","movieinfo","trailers","recrating","listrows","listtext","listwidth","poster","info","tmdb","tmdbmode","tmdbeps","tmdbinfo","tmdblang","imdb","exportkey")) store.setPref(k, "")
+        for (k in listOf("cset","favrow","recprev","searchprev","savesearch","keepon","recpath","theme","accent","appicon","corners","poster","stream","buffer","skip","aspect","fps","alang","slang","slang2","subs","subsize","subpos","subcolour","subbox","vidclocksize","sortby","favfirst","epgshift","epgdays","epgdesc","epgextra","adecoder","udpproxy","logosprio","logosdir","logosfuzzy","uitrans","reconnect","rewind","surround","ua","clean","vodclean","vodprefixes","vodgroups","preview","menu","previewsize","info","usecustom","cbg","ctext","csurface","caccent","motion","backexit","backfull","backplay","privfav","privcont","private","hudsecs","vidclock","blackswitch","histdelay","skipbtn","skip","recentrow","font","navsound","navvol","histrange","vodview","recdir","decoder","normalise","passthrough","groupby","grouporder","pins","layoutstyle","rowlist","rowtitles","guidelite","guidespan","previewside","reclimit","prerec","recommend","interface","touchsize","themeshade","movieinfo","trailers","recrating","listrows","listtext","listwidth","poster","info","tmdb","tmdbmode","tmdbeps","tmdbinfo","tmdblang","imdb","exportkey","updates")) store.setPref(k, "")
         Th.load(store); uiRev++; refreshRecCats(); reclean()
         clock24 = true; store.clock24 = true; sortAz = false; store.sortAz = false; showAllGroups()
     }
@@ -998,6 +998,152 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     private var epgUrl: String? = null
 
+    // ---- updates: look at GitHub's releases, offer a newer one, and on Yes download it, check it and hand it to Android's installer ----
+    /** "" (nothing shown), "offer", "working" or "failed": what the update dialog shows. */
+    var updPhase by mutableStateOf("")
+    var updText by mutableStateOf("")
+    var updFrac by mutableFloatStateOf(-1f)
+    var updIdx by mutableIntStateOf(0)
+    var updateNote by mutableStateOf("")     // the Settings row's line
+    var updOffer: Updater.Offer? = null
+    private var updBusy = false
+    @Volatile private var updCancel = false
+    val appVersionName: String get() = try { getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0).versionName ?: "" } catch (_: Exception) { "" }
+    fun updTitle(): String = when (updPhase) {
+        "offer" -> "ArmchairIPTV ${updOffer?.version ?: ""} is available"
+        "working" -> "Updating to ${updOffer?.version ?: ""}"
+        "failed" -> "The update did not work"
+        else -> ""
+    }
+    /** The dialog's choices: (id, label). */
+    fun updRows(): List<Pair<String, String>> = when (updPhase) {
+        "offer" -> listOf((if (updOffer?.canInstall == true) "install" to "Update now" else "page" to "Open the release page"), "later" to "Not now", "skip" to "Skip this version")
+        "failed" -> listOf("page" to "Open the release page", "later" to "Close")
+        "working" -> if (updFrac >= 0f && updFrac < 1f) listOf("cancel" to "Cancel") else emptyList()
+        else -> emptyList()
+    }
+    private fun updSet(phase: String, text: String = "", frac: Float = -1f) { updPhase = phase; updText = text; updFrac = frac; updIdx = 0 }
+    fun updAct(id: String) {
+        when (id) {
+            "cancel" -> updCancel = true
+            "later" -> if (updPhase != "working") updSet("")
+            "skip" -> { updOffer?.let { store.setPref("update_skip", it.version) }; updSet("") }
+            "page" -> { openReleasePage(); updSet("") }
+            "install" -> installUpdate()
+        }
+    }
+    private fun openReleasePage() {
+        val page = updOffer?.release?.page?.ifEmpty { null } ?: "https://github.com/Lds502/ArmchairIPTV/releases"
+        try { getApplication<Application>().startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(page)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        catch (_: Exception) { toast("No browser here. The release is at github.com/Lds502/ArmchairIPTV/releases") }
+    }
+    /** Looks at GitHub. Not [manual]: only when the setting is on and at most once a day, and it says nothing when there is nothing new. */
+    fun checkForUpdate(manual: Boolean) {
+        if (updBusy || updPhase == "working") return
+        if (!manual) {
+            if (ui("updates", "on") != "on") return
+            val last = store.pref("update_last", "0").toLongOrNull() ?: 0L
+            val now = System.currentTimeMillis()
+            if (now - last in 0L until 86_400_000L) return
+        }
+        updBusy = true
+        if (manual) updateNote = "Looking for a newer version..."
+        viewModelScope.launch {
+            var err = ""
+            var found: Updater.Offer? = null
+            withContext(Dispatchers.IO) {
+                try {
+                    java.io.File(getApplication<Application>().cacheDir, "update").deleteRecursively()      // a download from an earlier update
+                    val req = okhttp3.Request.Builder().url(Updater.RELEASES_URL).header("User-Agent", "ArmchairIPTV").header("Accept", "application/vnd.github+json").build()
+                    Http.client.newCall(req).execute().use { r ->
+                        if (!r.isSuccessful) err = if (r.code == 403 || r.code == 429) "GitHub says too many requests, try again later" else "GitHub answered ${r.code}"
+                        else {
+                            val list = Updater.parseReleases(r.body?.string() ?: "")
+                            if (list.isEmpty()) err = "GitHub sent something that is not a release list" else found = Updater.pick(list, appVersionName, true)
+                        }
+                    }
+                } catch (e: Exception) { err = "Can't reach GitHub: ${e.message}" }
+            }
+            updBusy = false
+            if (err.isEmpty()) store.setPref("update_last", System.currentTimeMillis().toString()) else Dbg.i("armchair") { "Update check: $err" }
+            val offer = found
+            updateNote = ""
+            if (err.isNotEmpty()) { if (manual) updateNote = err; return@launch }
+            if (offer == null) { if (manual) updateNote = "You have the newest version ($appVersionName)"; return@launch }
+            if (!manual && store.pref("update_skip", "") == offer.version) return@launch
+            updOffer = offer
+            if (!manual && playing != null) { toast("Version ${offer.version} is out. Settings, System, Check for updates"); return@launch }   // never over a programme
+            val notes = Updater.plainNotes(offer.release.notes)
+            val how = if (offer.canInstall) "Yes downloads it, checks it and opens Android's installer, which asks you to confirm." else "This release has no file this app can install by itself, so Yes opens the release page."
+            updSet("offer", (if (notes.isEmpty()) "" else notes + "\n\n") + how)
+        }
+    }
+    private fun installUpdate() {
+        val offer = updOffer ?: return
+        val file = offer.file ?: return
+        val sums = offer.sums ?: return
+        val ctx = getApplication<Application>()
+        if (recording.isNotEmpty()) { updSet("failed", "A recording is running. Stop it first, then update."); return }
+        if (!Updater.fromGithub(file.url) || !Updater.fromGithub(sums.url)) { updSet("failed", "The release points somewhere other than GitHub, so it was not downloaded."); return }
+        if (android.os.Build.VERSION.SDK_INT >= 26 && !ctx.packageManager.canRequestPackageInstalls()) {
+            updText = "Android needs your permission first. Switch on \"Allow from this source\" for ArmchairIPTV on the screen that opens, press Back, then choose Update now again."
+            try { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, android.net.Uri.parse("package:${ctx.packageName}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            catch (_: Exception) { updSet("failed", "This device has no screen for that permission. Install the file from the release page instead.") }
+            return
+        }
+        updCancel = false
+        updSet("working", "Getting the checksums...", 0f)
+        viewModelScope.launch {
+            val dir = java.io.File(ctx.cacheDir, "update")
+            val apk = java.io.File(dir, Updater.APK_NAME)
+            var err = ""
+            withContext(Dispatchers.IO) {
+                try {
+                    dir.mkdirs(); apk.delete()
+                    val want = Http.client.newCall(okhttp3.Request.Builder().url(sums.url).header("User-Agent", "ArmchairIPTV").build()).execute().use { r ->
+                        if (!r.isSuccessful) error("the checksum list answered ${r.code}")
+                        Updater.checksumFor(r.body?.string() ?: "", file.name)
+                    }
+                    if (want.isEmpty()) error("the checksum list does not mention ${file.name}")
+                    updText = "Downloading..."; updFrac = 0f
+                    val md = java.security.MessageDigest.getInstance("SHA-256")
+                    var got = 0L
+                    Http.client.newCall(okhttp3.Request.Builder().url(file.url).header("User-Agent", "ArmchairIPTV").build()).execute().use { r ->
+                        if (!r.isSuccessful) error("the download answered ${r.code}")
+                        val body = r.body ?: error("the download was empty")
+                        val total = if (body.contentLength() > 0) body.contentLength() else file.size
+                        var shown = -1
+                        body.byteStream().use { input -> apk.outputStream().use { out ->
+                            val buf = ByteArray(1 shl 16)
+                            while (true) {
+                                if (updCancel) { err = "cancelled"; break }
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                out.write(buf, 0, n); md.update(buf, 0, n); got += n
+                                val pct = if (total > 0) (got * 100 / total).toInt().coerceIn(0, 99) else (got shr 20).toInt()
+                                if (pct != shown) { shown = pct; updText = if (total > 0) "Downloading... $pct%" else "Downloading... $pct MB"; updFrac = if (total > 0) (got.toFloat() / total).coerceIn(0f, 0.99f) else 0f }
+                            }
+                        } }
+                    }
+                    if (err.isEmpty()) {
+                        if (file.size > 0 && got != file.size) error("the download is incomplete")
+                        if (Updater.hex(md.digest()) != want) error("the download does not match its checksum, so it was not installed")
+                    }
+                } catch (e: Exception) { err = e.message ?: "unknown error" }
+                if (err.isNotEmpty()) apk.delete()
+            }
+            if (err == "cancelled") { updSet(""); return@launch }
+            if (err.isNotEmpty()) { Dbg.i("armchair") { "Update failed: $err" }; updSet("failed", err.replaceFirstChar { it.uppercase() } + "."); return@launch }
+            updSet("working", "Opening Android's installer...", 1f)
+            try {
+                val uri = if (android.os.Build.VERSION.SDK_INT >= 24) androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.update", apk) else android.net.Uri.fromFile(apk)
+                ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                updSet("")
+                toast("Confirm the update in Android's installer. The app closes while it installs; open it again afterwards")
+            } catch (e: Exception) { updSet("failed", "Android's installer would not open: ${e.message}. The file is checked but not installed.") }
+        }
+    }
     fun refreshGuide() { toast("Fetching the guide…"); loadEpg(epgUrl, force = true) }
     fun toast(msg: String) { android.widget.Toast.makeText(getApplication(), msg, android.widget.Toast.LENGTH_SHORT).show() }
     fun clearGuideCache() {
@@ -1914,5 +2060,5 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     // Last, so every property above exists before a playlist is opened.
-    init { startup() }
+    init { startup(); viewModelScope.launch { delay(8000); checkForUpdate(false) } }
 }

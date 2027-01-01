@@ -31,3 +31,11 @@ Name: "desktopicon"; Description: "Put an icon on the desktop"; Flags: unchecked
 
 [Run]
 Filename: "{app}\armchairiptv.exe"; Description: "Start ArmchairIPTV"; Flags: nowait postinstall skipifsilent
+; an update started from inside the app (it passes /RESTARTAPP=1) opens the new version when it is done
+Filename: "{app}\armchairiptv.exe"; Flags: nowait skipifnotsilent; Check: RestartAfterUpdate
+
+[Code]
+function RestartAfterUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:RESTARTAPP|0}') = '1';
+end;
