@@ -87,7 +87,7 @@ Taken in demo mode (`armchairiptv --demo`), which uses invented channels, films 
 ## Downloads
 
 Releases are on the [Releases page](../../releases): a Linux AppImage (Intel/AMD), a Linux AppImage for the Raspberry Pi (`ArmchairIPTV-linux-aarch64.AppImage`), a Windows installer and zip, and an Android APK.
-**Raspberry Pi.** The `aarch64` AppImage is for a Pi 4 or Pi 5 running a 64-bit system (Raspberry Pi OS 64-bit, Bookworm or newer). It is new and has not been tried on real hardware yet, so expect rough edges; please report what you see. Video is decoded in software for now, which is fine for most SD and 720p channels but may drop frames on 1080p. Make it executable (`chmod +x`) and run it. It is an extra in each release: if the ARM build fails, the release goes out without it.
+**Raspberry Pi.** The `aarch64` AppImage is for a Pi 4 or Pi 5 running a 64-bit system with a recent glibc (2.39 or newer): Raspberry Pi OS 64-bit based on Debian 13 "Trixie" or newer, or Ubuntu 24.04 or newer. It will not start on the older Bookworm-based Raspberry Pi OS. It is new and has not been tried on real hardware yet, so expect rough edges; please report what you see. Video is decoded in software for now, which is fine for most SD and 720p channels but may drop frames on 1080p. Make it executable (`chmod +x`) and run it. It is an extra in each release: if the ARM build fails, the release goes out without it.
 
 Windows will say "unknown publisher" because the program is not code-signed: choose More info > Run anyway.
 

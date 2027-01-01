@@ -143,7 +143,7 @@ The first run installs the compiler, Qt, libmpv and the other libraries with pac
 ## Raspberry Pi (64-bit ARM)
 
 `tools/build_appimage.sh` also builds on a 64-bit ARM computer: it picks `aarch64` by itself and makes `ArmchairIPTV-aarch64.AppImage` (the release workflow calls it `ArmchairIPTV-linux-aarch64.AppImage`). In the release workflow it is the `linux-arm` job, which runs on GitHub's ARM runner and is allowed to fail without stopping the release.
-Not tried on a real Pi. Known gaps: video is decoded in software (the hardware decoders of the Pi, `v4l2m2m`, are not set up yet), and the NVIDIA code is left out on ARM.
+The ARM build is made on Ubuntu 24.04 (Qt's official ARM downloads need glibc 2.38), so the AppImage needs glibc 2.39 or newer: Raspberry Pi OS "Trixie" or newer, not the older Bookworm. Not tried on a real Pi. Known gaps: video is decoded in software (the hardware decoders of the Pi, `v4l2m2m`, are not set up yet), and the NVIDIA code is left out on ARM.
 
 ## Updates
 

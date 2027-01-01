@@ -20,11 +20,15 @@ trap 'echo "FAILED at line $LINENO: $BASH_COMMAND" >&2' ERR
 
 # The same file builds for 64-bit Intel/AMD (x86_64) and 64-bit ARM (aarch64: Raspberry Pi 4 and 5 with a 64-bit system). Everything that differs is named here.
 case "$(uname -m)" in
-  x86_64|amd64)  ARCH=x86_64;  QT_HOST=linux;       QT_ARCH=linux_gcc_64;    QT_DIR=gcc_64;    FF_KIND=linux64;    UB_ARCH=amd64; APT_BASE=http://archive.ubuntu.com/ubuntu; APT_SEC=http://security.ubuntu.com/ubuntu ;;
-  aarch64|arm64) ARCH=aarch64; QT_HOST=linux_arm64; QT_ARCH=linux_gcc_arm64; QT_DIR=gcc_arm64; FF_KIND=linuxarm64; UB_ARCH=arm64; APT_BASE=http://ports.ubuntu.com/ubuntu-ports; APT_SEC=http://ports.ubuntu.com/ubuntu-ports ;;
+  x86_64|amd64)  ARCH=x86_64;  QT_HOST=linux;       QT_ARCH=linux_gcc_64;    QT_DIR=gcc_64;    FF_KIND=linux64;    UB_ARCH=amd64; UB_NAME=jammy; UB_REL=22.04; UB_VERS="22.04.5 22.04.4 22.04.3"; APT_BASE=http://archive.ubuntu.com/ubuntu; APT_SEC=http://security.ubuntu.com/ubuntu ;;
+  aarch64|arm64) ARCH=aarch64; QT_HOST=linux_arm64; QT_ARCH=linux_gcc_arm64; QT_DIR=gcc_arm64; FF_KIND=linuxarm64; UB_ARCH=arm64; UB_NAME=noble; UB_REL=24.04; UB_VERS="24.04.3 24.04.2 24.04.1 24.04"; APT_BASE=http://ports.ubuntu.com/ubuntu-ports; APT_SEC=http://ports.ubuntu.com/ubuntu-ports ;;
   *) echo "This computer is $(uname -m); only x86_64 and aarch64 (64-bit ARM) are supported."; exit 1 ;;
 esac
 APPIMAGE_NAME="ArmchairIPTV-$ARCH.AppImage"
+# Intel/AMD builds on Ubuntu 22.04 (glibc 2.35, so the AppImage runs on old systems). The 64-bit ARM build has to use Ubuntu 24.04 (glibc 2.39): Qt's
+# official ARM binaries need glibc 2.38, so they cannot run on 22.04. The ARM AppImage therefore runs on Raspberry Pi OS "Trixie" (glibc 2.41) and
+# newer, but not on Bookworm (glibc 2.36).
+[ "$UB_NAME" != noble ] || export PIP_BREAK_SYSTEM_PACKAGES=1   # Ubuntu 24.04's pip refuses to install outside a venv otherwise
 
 # --------------------------------------------------------------------------------------------------------------------------------------------
 # Step A (inside Ubuntu 22.04): installs the compiler, the development libraries and a recent Qt (Ubuntu 22.04's own Qt is too old).
@@ -38,10 +42,11 @@ trap '[ -n "${OWNER:-}" ] && chown -R "$OWNER" /work /out 2>/dev/null || true' E
 export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
 
 echo "== the package sources"
+rm -f /etc/apt/sources.list.d/ubuntu.sources   # 24.04 keeps its sources there; they would repeat the ones below
 cat > /etc/apt/sources.list <<R
-deb $APT_BASE jammy main universe
-deb $APT_BASE jammy-updates main universe
-deb $APT_SEC jammy-security main universe
+deb $APT_BASE $UB_NAME main universe
+deb $APT_BASE $UB_NAME-updates main universe
+deb $APT_SEC $UB_NAME-security main universe
 R
 echo 'APT::Sandbox::User "root";' > /etc/apt/apt.conf.d/99armchair
 apt-get update
@@ -50,7 +55,7 @@ echo "== compiler and libraries"
 pkgs="build-essential cmake ninja-build pkg-config git curl ca-certificates xz-utils python3 python3-pip python3-venv nasm yasm patchelf file wget libgl1-mesa-dev libegl1-mesa-dev libgles2-mesa-dev libvulkan-dev libx11-dev libx11-xcb-dev libxext-dev libxrandr-dev libxv-dev libxss-dev libxpresent-dev libxinerama-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libxcb-glx0-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-keysyms1-dev libxcb-randr0-dev libxcb-render-util0-dev libxcb-shape0-dev libxcb-shm0-dev libxcb-sync-dev libxcb-xfixes0-dev libxcb-xinerama0-dev libxcb-xkb-dev libxcb-cursor-dev libwayland-dev wayland-protocols libdrm-dev libgbm-dev libva-dev libfontconfig1-dev libfreetype-dev libharfbuzz-dev libfribidi-dev libass-dev libdbus-1-dev libglib2.0-dev libpulse-dev libasound2-dev libluajit-5.1-dev libuchardet-dev libjpeg-dev libssl-dev libpcre2-dev zlib1g-dev libcurl4-openssl-dev"
 have=""
 for p in $pkgs; do
-  if apt-cache show "$p" >/dev/null 2>&1; then have="$have $p"; else echo "   (no package called $p in Ubuntu 22.04, skipped)"; fi
+  if apt-cache show "$p" >/dev/null 2>&1; then have="$have $p"; else echo "   (no package called $p in Ubuntu $UB_REL, skipped)"; fi
 done
 apt-get install -y --no-install-recommends $have
 
@@ -279,7 +284,7 @@ echo "== checking what was built"
 ls "$prefix/lib" | grep -E '^libmpv|^libplacebo' || true
 echo "-- libraries libmpv cannot find (should be none):"
 ldd "$prefix/lib/libmpv.so" | grep 'not found' || echo "   none"
-echo "-- the newest glibc / libstdc++ the libraries ask for (must be 2.35 or less):"
+echo "-- the newest glibc / libstdc++ the libraries ask for (must be 2.35 or less on Intel/AMD, 2.39 or less on ARM):"
 for f in "$prefix"/lib/*.so* "$ff"/lib/*.so*; do [ -f "$f" ] && objdump -T "$f" 2>/dev/null; done | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
 for f in "$prefix"/lib/*.so* "$ff"/lib/*.so*; do [ -f "$f" ] && objdump -T "$f" 2>/dev/null; done | grep -o 'GLIBCXX_[0-9.]*' | sort -uV | tail -1 || true
 echo "-- mpv features:"
@@ -361,14 +366,14 @@ inside_ubuntu() {   # runs one step in the Ubuntu 22.04 system
   echo "== using $mode"
 
   if [ ! -x "$root/bin/bash" ]; then
-    local tarball="$cache/ubuntu-base-22.04-$UB_ARCH.tar.gz"
+    local tarball="$cache/ubuntu-base-$UB_REL-$UB_ARCH.tar.gz"
     if [ ! -s "$tarball" ]; then
-      echo "== downloading the Ubuntu 22.04 base system"
+      echo "== downloading the Ubuntu $UB_REL base system"
       local ok="" v
-      for v in 22.04.5 22.04.4 22.04.3; do
-        if curl -fL --retry 3 -o "$tarball.part" "https://cdimage.ubuntu.com/ubuntu-base/releases/22.04/release/ubuntu-base-$v-base-$UB_ARCH.tar.gz"; then mv "$tarball.part" "$tarball"; ok=1; break; fi
+      for v in $UB_VERS; do
+        if curl -fL --retry 3 -o "$tarball.part" "https://cdimage.ubuntu.com/ubuntu-base/releases/$UB_REL/release/ubuntu-base-$v-base-$UB_ARCH.tar.gz"; then mv "$tarball.part" "$tarball"; ok=1; break; fi
       done
-      [ -n "$ok" ] || { echo "Could not download ubuntu-base 22.04 from cdimage.ubuntu.com"; exit 1; }
+      [ -n "$ok" ] || { echo "Could not download ubuntu-base $UB_REL from cdimage.ubuntu.com"; exit 1; }
     fi
     echo "== unpacking it"
     if [ "$mode" = nspawn ]; then sudo mkdir -p "$root"; sudo tar -xpf "$tarball" -C "$root" --exclude='dev/*'

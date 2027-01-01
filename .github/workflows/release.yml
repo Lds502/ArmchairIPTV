@@ -53,7 +53,7 @@ jobs:
     # The Raspberry Pi build (64-bit ARM: Pi 4 and 5 with a 64-bit system). It is an extra: if it fails, the release still goes out without it.
     needs: version
     runs-on: ubuntu-24.04-arm
-    container: ubuntu:22.04
+    container: ubuntu:24.04   # Qt's ARM downloads need glibc 2.38, so this cannot be the older Ubuntu that the Intel build uses
     continue-on-error: true
     defaults:
       run:
